@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+
 const INVISIBLE_UNICODE_RE = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
 const TRACKING_QUERY_PARAMS = [
@@ -178,5 +180,22 @@ export function isValidImageUrlInput(rawUrl: string): boolean {
 }
 
 export function buildImageProxyUrl(normalizedUrl: string): string {
-  return `/api/image-proxy?url=${encodeURIComponent(normalizedUrl)}`;
+  const path = `/api/image-proxy?url=${encodeURIComponent(normalizedUrl)}`;
+  try {
+    const apiBase = String(import.meta.env.VITE_API_BASE_URL || '')
+      .trim()
+      .replace(/\/+$/, '');
+    if (
+      apiBase &&
+      /^https?:\/\//i.test(apiBase) &&
+      Capacitor.isNativePlatform() &&
+      typeof window !== 'undefined' &&
+      window.location.hostname === 'localhost'
+    ) {
+      return `${apiBase}${path}`;
+    }
+  } catch {
+    // Fall back to relative URL on web
+  }
+  return path;
 }

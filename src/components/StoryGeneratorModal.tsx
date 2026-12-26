@@ -13,7 +13,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { generateStoryApi, type StoryGenerationApiResponse } from '../services/apiClient';
-import { isSpeechSupported, stopSpeech } from '../services/speechService';
+import {
+  isNativeSpeechPlatform,
+  isSpeechSupported,
+  speakNativeTextAsync,
+  stopSpeech,
+} from '../services/speechService';
 import type { AppSettings, ProficiencyLevel, WordWithDetails } from '../types/vocab';
 import { ArticleBadge } from './ArticleBadge';
 import { PronounceButton } from './PronounceButton';
@@ -340,9 +345,45 @@ export function StoryGeneratorModal({
       return;
     }
     setSpeechNotice(null);
-    window.speechSynthesis.cancel();
 
     const targetLang = settings.speechLanguage || 'de-DE';
+    const baseRate = Math.min(2.0, Math.max(0.4, settings.speechRate || 1.0));
+    const rate = slowSpeech ? Math.max(0.45, Number((baseRate * 0.65).toFixed(2))) : baseRate;
+
+    if (isNativeSpeechPlatform()) {
+      stopSpeech();
+      const myToken = playbackTokenRef.current + 1;
+      playbackTokenRef.current = myToken;
+      setIsPlayingAll(true);
+
+      void (async () => {
+        for (let idx = 0; idx < story.sentences.length; idx += 1) {
+          if (playbackTokenRef.current !== myToken) return;
+          setActiveReadingIdx(idx);
+          const ok = await speakNativeTextAsync({
+            text: story.sentences[idx].german,
+            lang: targetLang,
+            rate,
+            pitch: 1.0,
+          });
+          if (!ok && playbackTokenRef.current === myToken) {
+            playbackTokenRef.current += 1;
+            setIsPlayingAll(false);
+            setActiveReadingIdx(null);
+            setSpeechNotice('تعذر تشغيل محرك النطق الصوتي على هذا الجهاز. تأكد من تثبيت حزمة الصوت الألمانية في إعدادات Android.');
+            return;
+          }
+        }
+        if (playbackTokenRef.current === myToken) {
+          setIsPlayingAll(false);
+          setActiveReadingIdx(null);
+        }
+      })();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+
     const langPrefix = targetLang.toLowerCase().split('-')[0];
     const voices = window.speechSynthesis.getVoices();
     const matchingVoices = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
@@ -354,9 +395,6 @@ export function StoryGeneratorModal({
         matchingVoices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
         matchingVoices[0];
     }
-
-    const baseRate = Math.min(2.0, Math.max(0.4, settings.speechRate || 1.0));
-    const rate = slowSpeech ? Math.max(0.45, Number((baseRate * 0.65).toFixed(2))) : baseRate;
 
     const myToken = playbackTokenRef.current + 1;
     playbackTokenRef.current = myToken;

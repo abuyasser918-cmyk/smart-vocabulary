@@ -1,6 +1,34 @@
+import { Capacitor } from '@capacitor/core';
 import { supabase } from '../supabase/client';
 import type { GeneratedGrammarQuizResult } from '../types/grammar';
 import type { GeminiModelId } from '../types/vocab';
+
+const CONFIGURED_API_BASE_URL = String(
+  import.meta.env.VITE_API_BASE_URL || ''
+)
+  .trim()
+  .replace(/\/+$/, '');
+
+function isCapacitorLocalhostOrigin(): boolean {
+  try {
+    return (
+      Capacitor.isNativePlatform() &&
+      typeof window !== 'undefined' &&
+      window.location.hostname === 'localhost'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function resolveApiUrl(endpoint: string): string {
+  if (/^https?:\/\//i.test(endpoint)) return endpoint;
+  const normalizedPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+  if (isCapacitorLocalhostOrigin() && /^https?:\/\//i.test(CONFIGURED_API_BASE_URL)) {
+    return `${CONFIGURED_API_BASE_URL}${normalizedPath}`;
+  }
+  return normalizedPath;
+}
 
 export interface AnalyzedWordApiResponse {
   detectedLanguage: 'de' | 'ar';
@@ -222,7 +250,9 @@ function isRetryableError(err: ApiClientError): boolean {
     err.errorCode === 'BAD_MIGRATION_PAYLOAD' ||
     err.errorCode === 'OPENROUTER_UPSTREAM_BUSY' ||
     err.errorCode === 'OPENROUTER_MODEL_UNAVAILABLE' ||
-    err.errorCode === 'OPENROUTER_PRIVACY_POLICY_BLOCKED'
+    err.errorCode === 'OPENROUTER_PRIVACY_POLICY_BLOCKED' ||
+    err.errorCode === 'ANDROID_MISSING_SERVER_URL' ||
+    err.errorCode === 'INVALID_API_RESPONSE'
   ) {
     return false;
   }
@@ -234,7 +264,16 @@ async function authorizedPostOnce<T>(
   bodyObj: Record<string, unknown>,
   token: string
 ): Promise<T> {
-  const res = await fetch(endpoint, {
+  if (isCapacitorLocalhostOrigin() && !/^https?:\/\//i.test(CONFIGURED_API_BASE_URL)) {
+    throw new ApiClientError(
+      503,
+      'ANDROID_MISSING_SERVER_URL',
+      'تطبيق الأندرويد غير مربوط برابط الخادم المنشور (server_url). عند تشغيل بناء Build Android APK على GitHub Actions يجب إدخال رابط النشر العام على Cloud Run (بدون ais-pre أو ais-dev).'
+    );
+  }
+
+  const targetUrl = resolveApiUrl(endpoint);
+  const res = await fetch(targetUrl, {
     method: 'POST',
     cache: 'no-store',
     headers: {
@@ -245,10 +284,17 @@ async function authorizedPostOnce<T>(
   });
 
   const rawText = await res.text();
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  const looksLikeHtml =
+    contentType.includes('text/html') ||
+    /^\s*(<!doctype\s+html|<html[\s>])/i.test(rawText);
+
   let payload: { errorCode?: string; message?: string } = {};
-  if (rawText) {
+  let jsonValid = false;
+  if (rawText && !looksLikeHtml) {
     try {
       payload = JSON.parse(rawText) as { errorCode?: string; message?: string };
+      jsonValid = true;
     } catch {
       payload = {};
     }
@@ -259,6 +305,11 @@ async function authorizedPostOnce<T>(
       res.status === 502 || res.status === 503 || res.status === 504
         ? 'انتهت مهلة الاتصال بالخادم أو الخدمة مشغولة حاليًا. يرجى إعادة المحاولة.'
         : `تعذر إتمام الطلب (رمز الحالة ${res.status}). يرجى إعادة المحاولة.`;
+
+    if (!payload.message && looksLikeHtml) {
+      fallbackMessage =
+        'عاد الطلب بصفحة HTML بدلاً من استجابة الخادم. تأكد من أن رابط النشر عام على Cloud Run (وليس ais-pre أو ais-dev).';
+    }
 
     if (!payload.message && res.status === 403) {
       const titleMatch = rawText.match(/<title>(.*?)<\/title>/i);
@@ -272,6 +323,14 @@ async function authorizedPostOnce<T>(
       res.status,
       payload.errorCode || 'REQUEST_FAILED',
       payload.message || fallbackMessage
+    );
+  }
+
+  if (looksLikeHtml || (rawText && !jsonValid)) {
+    throw new ApiClientError(
+      502,
+      'INVALID_API_RESPONSE',
+      'وصلت استجابة HTML غير متوقعة بدلاً من خادم الذكاء الاصطناعي. تأكد من بناء تطبيق الأندرويد باستخدام رابط النشر العام على Cloud Run (وليس ais-pre أو ais-dev) وأن server_url غير فارغ.'
     );
   }
 

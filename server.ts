@@ -99,7 +99,27 @@ async function startServer() {
     defaultJsonParser(req, res, next);
   });
 
+  const CAPACITOR_ALLOWED_ORIGINS = new Set([
+    'https://localhost',
+    'http://localhost',
+    'capacitor://localhost',
+  ]);
+
   app.use('/api', (req, res, next) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (CAPACITOR_ALLOWED_ORIGINS.has(reqOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Supabase-Auth, X-Cron-Secret'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
+      }
+    }
     if (req.path !== '/image-proxy') {
       res.setHeader('Cache-Control', 'no-store');
     }

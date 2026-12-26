@@ -31,12 +31,27 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Validate server_url
+        env:
+          RAW_SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          CLEAN_URL="$(echo "$RAW_SERVER_URL" | xargs | sed 's:/*$::')"
+          if [ -z "$CLEAN_URL" ]; then
+            echo "::warning::server_url is empty! AI /api/* routes will NOT work unless you enter your published Cloud Run URL (without ais-pre or ais-dev)."
+          elif echo "$CLEAN_URL" | grep -qiE '^https?://ais-(dev|pre)-'; then
+            echo "::error::Do not use ais-dev or ais-pre URLs ($CLEAN_URL). They redirect /api/* requests to /__cookie_check.html. Use your published Cloud Run URL instead."
+            exit 1
+          fi
+          echo "CLEAN_SERVER_URL=$CLEAN_URL" >> "$GITHUB_ENV"
+
       - name: Build web assets
+        env:
+          VITE_API_BASE_URL: ${{ env.CLEAN_SERVER_URL }}
         run: npm run build
 
       - name: Add and sync Android platform
         env:
-          CAPACITOR_SERVER_URL: ${{ github.event.inputs.server_url }}
+          CAPACITOR_SERVER_URL: ${{ env.CLEAN_SERVER_URL }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
@@ -62,8 +77,44 @@ jobs:
               .map((p) => `    <uses-permission android:name="${p}" />`);
             if (missing.length > 0) {
               xml = xml.replace("<application", `${missing.join("\n")}\n\n    <application`);
-              fs.writeFileSync(manifestPath, xml, "utf8");
-              console.log("Added permissions:", missing.length);
+            }
+            if (!xml.includes("android.intent.action.TTS_SERVICE")) {
+              const ttsQuery = `    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n\n    <application`;
+              xml = xml.replace("<application", ttsQuery);
+            }
+            fs.writeFileSync(manifestPath, xml, "utf8");
+            console.log("Updated AndroidManifest permissions & TTS query.");
+
+            // Prevent WebView overlap with status bar & system navigation bar (Edge-to-Edge fix)
+            const layoutPath = "android/app/src/main/res/layout/activity_main.xml";
+            if (fs.existsSync(layoutPath)) {
+              let layoutXml = fs.readFileSync(layoutPath, "utf8");
+              if (!layoutXml.includes("android:fitsSystemWindows=")) {
+                layoutXml = layoutXml.replace(
+                  /(<[a-zA-Z0-9_.]+\s)/,
+                  `$1android:fitsSystemWindows="true"\n    `
+                );
+                fs.writeFileSync(layoutPath, layoutXml, "utf8");
+                console.log("Added android:fitsSystemWindows=true to activity_main.xml");
+              }
+            }
+
+            const varsPath = "android/variables.gradle";
+            const compileSdkMatch = fs.existsSync(varsPath)
+              ? fs.readFileSync(varsPath, "utf8").match(/compileSdkVersion\s*=\s*(\d+)/)
+              : null;
+            const compileSdk = compileSdkMatch ? Number(compileSdkMatch[1]) : 0;
+            const stylesPath = "android/app/src/main/res/values/styles.xml";
+            if (compileSdk >= 35 && fs.existsSync(stylesPath)) {
+              let stylesXml = fs.readFileSync(stylesPath, "utf8");
+              if (!stylesXml.includes("android:windowOptOutEdgeToEdgeEnforcement")) {
+                stylesXml = stylesXml.replace(
+                  /(<style\s+name="AppTheme\.NoActionBar"[^>]*>)/,
+                  `$1\n        <item name="android:windowOptOutEdgeToEdgeEnforcement">true</item>`
+                );
+                fs.writeFileSync(stylesPath, stylesXml, "utf8");
+                console.log("Added windowOptOutEdgeToEdgeEnforcement to styles.xml (SDK " + compileSdk + ")");
+              }
             }
           '
           if [ -f "public/pwa-512x512.png" ]; then

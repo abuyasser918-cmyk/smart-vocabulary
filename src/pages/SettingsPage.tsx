@@ -36,7 +36,6 @@ import { createInitialLearningState, previewReviewIntervals } from '../services/
 import {
   getAllAvailableVoices,
   getVoicesForLanguage,
-  isSpeechSupported,
   speakText,
   type AvailableVoice,
 } from '../services/speechService';
@@ -258,7 +257,7 @@ export function SettingsPage({
       setVoices(langVoices.length > 0 ? langVoices : getAllAvailableVoices());
     };
     loadVoices();
-    if (isSpeechSupported()) {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.speechSynthesis.addEventListener === 'function') {
       window.speechSynthesis.addEventListener('voiceschanged', loadVoices);
       return () => window.speechSynthesis.removeEventListener('voiceschanged', loadVoices);
     }

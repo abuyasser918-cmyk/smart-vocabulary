@@ -1,6 +1,6 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-const remoteServerUrl = (process.env.CAPACITOR_SERVER_URL || '').trim();
+const remoteServerUrl = (process.env.CAPACITOR_SERVER_URL || '').trim().replace(/\/+$/, '');
 const hasValidRemoteUrl =
   remoteServerUrl.startsWith('https://') || remoteServerUrl.startsWith('http://');
 
@@ -29,6 +29,11 @@ const config: CapacitorConfig = {
   plugins: {
     LocalNotifications: {
       iconColor: '#2563EB',
+    },
+    StatusBar: {
+      overlaysWebView: false,
+      style: 'LIGHT',
+      backgroundColor: '#FFFFFF',
     },
   },
 };

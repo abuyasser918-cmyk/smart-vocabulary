@@ -541,10 +541,10 @@ function MainApp() {
   return (
     <div
       dir="rtl"
-      className="min-h-screen bg-[#F4F6F9] dark:bg-slate-950 text-[#111827] dark:text-slate-100 pb-20 md:pb-10"
+      className="min-h-screen bg-[#F4F6F9] dark:bg-slate-950 text-[#111827] dark:text-slate-100 md:pb-10"
     >
       {/* Top Bar Contract: 3 zones (wordmark, nav links, 1 primary action) */}
-      <header className="sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800">
+      <header className="sticky top-0 z-40 bg-white dark:bg-slate-900 border-b border-[#E2E8F0] dark:border-slate-800 safe-top">
         <div
           className={`${
             activeTab === 'grammar' ? 'max-w-[1400px]' : 'max-w-6xl'
@@ -595,7 +595,7 @@ function MainApp() {
       <main
         className={`${
           activeTab === 'grammar' ? 'max-w-[1400px]' : 'max-w-6xl'
-        } mx-auto px-4 sm:px-8 py-5 sm:py-7`}
+        } mx-auto px-4 sm:px-8 pt-5 sm:py-7 safe-main-bottom`}
       >
         {bootstrapping ? (
           <div className="py-16 flex flex-col items-center gap-3 text-[#64748B] dark:text-slate-400">
@@ -681,7 +681,7 @@ function MainApp() {
       </main>
 
       {/* Mobile Bottom Navigation (compact single-row <= 15% viewport height) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-[#E2E8F0] dark:border-slate-800 px-1.5 py-1.5 grid grid-cols-5 gap-1">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-[#E2E8F0] dark:border-slate-800 px-1.5 pt-1.5 safe-bottom-nav grid grid-cols-5 gap-1">
         {navItems.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.key;
