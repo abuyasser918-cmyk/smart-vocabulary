@@ -84,3 +84,8 @@
   }
 }
 
+.safe-modal-footer {
+  padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+}
+
+

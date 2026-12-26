@@ -724,7 +724,7 @@ export function TodayReviewListModal({
   return (
     <>
       <div
-        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-950/60 backdrop-blur-[1px]"
+        className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 safe-top bg-slate-950/60 backdrop-blur-[1px]"
         role="dialog"
         aria-modal="true"
         aria-labelledby="today-review-list-title"
@@ -1427,23 +1427,23 @@ export function TodayReviewListModal({
           </div>
 
           {/* Footer */}
-          <div className="px-3.5 py-2.5 sm:px-4 border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="shrink-0 px-3 pt-2 sm:px-4 sm:pt-2.5 safe-modal-footer border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onClose}
-              className="px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
+              className="px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
             >
               إغلاق
             </button>
 
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-1.5">
               {!loading && filteredItems.length > 0 ? (
                 <button
                   type="button"
                   disabled={verbScanning}
                   onClick={handleOpenVerbScanPanel}
                   title="فحص جمل كلمات القائمة الحالية لاستخراج الأفعال الناقصة"
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors disabled:opacity-60 ${
+                  className={`inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-semibold rounded-lg border whitespace-nowrap transition-colors disabled:opacity-60 ${
                     verbScanPanelOpen
                       ? 'text-white bg-violet-700 border-violet-700'
                       : 'text-violet-700 dark:text-violet-200 bg-violet-50 dark:bg-violet-950/40 border-violet-200 dark:border-violet-800 hover:border-violet-500'
@@ -1463,7 +1463,7 @@ export function TodayReviewListModal({
                   type="button"
                   onClick={() => setTodayVerbsOpen(true)}
                   title="تعلم واختبار جميع أفعال قائمة اليوم (الموجودة في القائمة والمستخرجة من الجمل)"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 hover:border-teal-500 rounded-lg whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-teal-700 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 hover:border-teal-500 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>تعلم أفعال اليوم</span>
@@ -1476,7 +1476,7 @@ export function TodayReviewListModal({
                   disabled={exporting}
                   onClick={() => void handleExportList()}
                   title="تصدير القائمة الحالية مع الأفعال المرتبطة وتصريفاتها إلى Excel"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-blue-400 rounded-lg whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-wait"
+                  className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-blue-400 rounded-lg whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-wait"
                 >
                   {exporting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1492,7 +1492,7 @@ export function TodayReviewListModal({
                   type="button"
                   onClick={() => setRoleplayOpen(true)}
                   title="بدء حوار ألماني تفاعلي باستخدام كلمات اليوم"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:border-indigo-500 rounded-lg whitespace-nowrap transition-colors"
+                  className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 hover:border-indigo-500 rounded-lg whitespace-nowrap transition-colors"
                 >
                   <MessagesSquare className="w-3.5 h-3.5" />
                   <span>حوار</span>
@@ -1506,7 +1506,7 @@ export function TodayReviewListModal({
                     onClose();
                     onOpenStory();
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#059669] dark:text-emerald-200 bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800 hover:border-[#059669] rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2 py-1 sm:px-2.5 sm:py-1.5 text-xs font-semibold text-[#059669] dark:text-emerald-200 bg-[#ECFDF5] dark:bg-emerald-950/40 border border-[#A7F3D0] dark:border-emerald-800 hover:border-[#059669] rounded-lg whitespace-nowrap"
                 >
                   <BookOpen className="w-3.5 h-3.5" />
                   <span>قصة</span>
@@ -1521,7 +1521,7 @@ export function TodayReviewListModal({
                 <button
                   type="button"
                   onClick={handleStartStudySession}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg whitespace-nowrap"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-lg whitespace-nowrap"
                 >
                   <GraduationCap className="w-3.5 h-3.5" />
                   <span>

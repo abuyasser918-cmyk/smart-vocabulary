@@ -1,6 +1,9 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
-const remoteServerUrl = (process.env.CAPACITOR_SERVER_URL || '').trim().replace(/\/+$/, '');
+const DEFAULT_SERVER_URL = 'https://smart-vocabulary5.ai.studio';
+const remoteServerUrl = (process.env.CAPACITOR_SERVER_URL || DEFAULT_SERVER_URL)
+  .trim()
+  .replace(/\/+$/, '');
 const hasValidRemoteUrl =
   remoteServerUrl.startsWith('https://') || remoteServerUrl.startsWith('http://');
 

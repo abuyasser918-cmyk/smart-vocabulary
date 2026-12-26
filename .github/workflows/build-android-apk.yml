@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       server_url:
-        description: 'Published Cloud Run App URL (recommended for automatic web updates, e.g. https://your-app.run.app). Leave empty to bundle dist offline.'
+        description: 'Published App URL (default: https://smart-vocabulary5.ai.studio).'
         required: false
-        default: ''
+        default: 'https://smart-vocabulary5.ai.studio'
 
 jobs:
   build-apk:
@@ -37,11 +37,13 @@ jobs:
         run: |
           CLEAN_URL="$(echo "$RAW_SERVER_URL" | xargs | sed 's:/*$::')"
           if [ -z "$CLEAN_URL" ]; then
-            echo "::warning::server_url is empty! AI /api/* routes will NOT work unless you enter your published Cloud Run URL (without ais-pre or ais-dev)."
-          elif echo "$CLEAN_URL" | grep -qiE '^https?://ais-(dev|pre)-'; then
-            echo "::error::Do not use ais-dev or ais-pre URLs ($CLEAN_URL). They redirect /api/* requests to /__cookie_check.html. Use your published Cloud Run URL instead."
+            CLEAN_URL="https://smart-vocabulary5.ai.studio"
+          fi
+          if echo "$CLEAN_URL" | grep -qiE '^https?://ais-(dev|pre)-'; then
+            echo "::error::Do not use ais-dev or ais-pre URLs ($CLEAN_URL). Use https://smart-vocabulary5.ai.studio instead."
             exit 1
           fi
+          echo "Using server URL: $CLEAN_URL"
           echo "CLEAN_SERVER_URL=$CLEAN_URL" >> "$GITHUB_ENV"
 
       - name: Build web assets

@@ -182,7 +182,7 @@ export function isValidImageUrlInput(rawUrl: string): boolean {
 export function buildImageProxyUrl(normalizedUrl: string): string {
   const path = `/api/image-proxy?url=${encodeURIComponent(normalizedUrl)}`;
   try {
-    const apiBase = String(import.meta.env.VITE_API_BASE_URL || '')
+    const apiBase = String(import.meta.env.VITE_API_BASE_URL || 'https://smart-vocabulary5.ai.studio')
       .trim()
       .replace(/\/+$/, '');
     if (
