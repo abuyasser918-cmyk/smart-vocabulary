@@ -1,0 +1,92 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'Published Cloud Run App URL (recommended for automatic web updates, e.g. https://your-app.run.app). Leave empty to bundle dist offline.'
+        required: false
+        default: ''
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Add and sync Android platform
+        env:
+          CAPACITOR_SERVER_URL: ${{ github.event.inputs.server_url }}
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Configure Android permissions & app icon
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifestPath = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(manifestPath, "utf8");
+            const perms = [
+              "android.permission.INTERNET",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.WAKE_LOCK",
+              "android.permission.VIBRATE"
+            ];
+            const missing = perms
+              .filter((p) => !xml.includes(`android:name="${p}"`))
+              .map((p) => `    <uses-permission android:name="${p}" />`);
+            if (missing.length > 0) {
+              xml = xml.replace("<application", `${missing.join("\n")}\n\n    <application`);
+              fs.writeFileSync(manifestPath, xml, "utf8");
+              console.log("Added permissions:", missing.length);
+            }
+          '
+          if [ -f "public/pwa-512x512.png" ]; then
+            for dir in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
+              target="android/app/src/main/res/${dir}"
+              if [ -d "$target" ]; then
+                cp public/pwa-512x512.png "$target/ic_launcher.png"
+                cp public/pwa-512x512.png "$target/ic_launcher_round.png"
+                cp public/pwa-512x512.png "$target/ic_launcher_foreground.png"
+              fi
+            done
+          fi
+
+      - name: Build Debug APK (ready to install on Android)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload installable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartVocabulary-Android-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

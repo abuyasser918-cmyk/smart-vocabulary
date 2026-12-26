@@ -1,0 +1,447 @@
+{
+  "entities": {
+    "AppSettings": {
+      "title": "AppSettings",
+      "description": "User non-secret application settings and language/speech/AI model preferences.",
+      "type": "object",
+      "properties": {
+        "نوع_السجل": { "type": "string", "enum": ["إعدادات"] },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "نموذج_الذكاء_الاصطناعي": {
+          "type": "string",
+          "enum": [
+            "openrouter/free",
+            "z-ai/glm-5.3:free",
+            "google/gemma-4-26b-a4b-it:free",
+            "nvidia/nemotron-3.5-lightning:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            "google/gemma-4-31b-it:free",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "gemini-4-hydrogen",
+            "gemini-3.1-flash-lite"
+          ]
+        },
+        "لغة_التعلم": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "لغة_الترجمة": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "المستوى_اللغوي": { "type": "string", "enum": ["A1", "A2", "B1", "B2", "C1", "C2"] },
+        "لغة_النطق": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "اسم_الصوت": { "type": "string", "maxLength": 200 },
+        "سرعة_النطق": { "type": "number" },
+        "المظهر": { "type": "string", "enum": ["light", "dark"] },
+        "إعدادات_FSRS": { "type": "object" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "نوع_السجل",
+        "معرف_المستخدم",
+        "نموذج_الذكاء_الاصطناعي",
+        "لغة_التعلم",
+        "لغة_الترجمة",
+        "المستوى_اللغوي",
+        "لغة_النطق",
+        "اسم_الصوت",
+        "سرعة_النطق",
+        "المظهر",
+        "تاريخ_التحديث"
+      ]
+    },
+    "GlobalStats": {
+      "title": "GlobalStats",
+      "description": "Pre-aggregated global dashboard statistics to avoid full-collection scans on home page visits.",
+      "type": "object",
+      "properties": {
+        "نوع_السجل": { "type": "string", "enum": ["إحصائيات"] },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "إجمالي_الكلمات": { "type": "integer" },
+        "إجمالي_المعاني": { "type": "integer" },
+        "الكلمات_المتعلمة": { "type": "integer" },
+        "الكلمات_القوية": { "type": "integer" },
+        "الكلمات_الضعيفة": { "type": "integer" },
+        "الكلمات_غير_المتعلمة": { "type": "integer" },
+        "الكلمات_قيد_التعلم": { "type": "integer" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "نوع_السجل",
+        "معرف_المستخدم",
+        "إجمالي_الكلمات",
+        "إجمالي_المعاني",
+        "الكلمات_المتعلمة",
+        "الكلمات_القوية",
+        "الكلمات_الضعيفة",
+        "الكلمات_غير_المتعلمة",
+        "الكلمات_قيد_التعلم",
+        "تاريخ_التحديث"
+      ]
+    },
+    "DailyQuota": {
+      "title": "DailyQuota",
+      "description": "Tracks unique meaning IDs newly learned today and previous meaning IDs reviewed today across all folders and topics.",
+      "type": "object",
+      "properties": {
+        "نوع_السجل": { "type": "string", "enum": ["حصة_يومية"] },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "تاريخ_اليوم": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "معرفات_المعاني_الجديدة": { "type": "array" },
+        "معرفات_المراجعات_اليومية": { "type": "array" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "نوع_السجل",
+        "معرف_المستخدم",
+        "تاريخ_اليوم",
+        "معرفات_المعاني_الجديدة",
+        "تاريخ_التحديث"
+      ]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Personal vocabulary folder with independent folder dashboard counters.",
+      "type": "object",
+      "properties": {
+        "معرف_المجلد": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "الاسم": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "الوصف": { "type": "string", "maxLength": 300 },
+        "قيد_المذاكرة": { "type": "boolean", "description": "Whether this folder is actively included in daily study & global review." },
+        "إجمالي_الكلمات": { "type": "integer" },
+        "الكلمات_المتعلمة": { "type": "integer" },
+        "الكلمات_القوية": { "type": "integer" },
+        "الكلمات_الضعيفة": { "type": "integer" },
+        "الكلمات_غير_المتعلمة": { "type": "integer" },
+        "الكلمات_قيد_التعلم": { "type": "integer" },
+        "الكلمات_المستحقة": { "type": "integer" },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_المجلد",
+        "معرف_المستخدم",
+        "الاسم",
+        "الوصف",
+        "إجمالي_الكلمات",
+        "الكلمات_المتعلمة",
+        "الكلمات_القوية",
+        "الكلمات_الضعيفة",
+        "الكلمات_غير_المتعلمة",
+        "الكلمات_قيد_التعلم",
+        "الكلمات_المستحقة",
+        "تاريخ_الإنشاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "Topic": {
+      "title": "Topic",
+      "description": "User-created vocabulary topic.",
+      "type": "object",
+      "properties": {
+        "معرف_الموضوع": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "الاسم": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "الوصف": { "type": "string", "maxLength": 300 },
+        "قيد_المذاكرة": { "type": "boolean", "description": "Whether this topic is actively included in daily study & global review." },
+        "عدد_الكلمات": { "type": "integer" },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_الموضوع",
+        "معرف_المستخدم",
+        "الاسم",
+        "الوصف",
+        "عدد_الكلمات",
+        "تاريخ_الإنشاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "Word": {
+      "title": "Word",
+      "description": "Core vocabulary entry shared across folders and topics.",
+      "type": "object",
+      "properties": {
+        "معرف_الكلمة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "الكلمة_الألمانية": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "الصيغة_المعيارية": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "الكلمة_الأصلية": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "نوع_الكلمة": {
+          "type": "string",
+          "enum": ["اسم", "فعل", "صفة", "ظرف", "حرف_جر", "ضمير", "أداة_ربط", "تعبير", "أخرى"]
+        },
+        "أداة_التعريف": { "type": "string", "maxLength": 20 },
+        "المفرد": { "type": "string", "maxLength": 120 },
+        "الجمع": { "type": "string", "maxLength": 120 },
+        "التصحيح_الإملائي": { "type": "string", "maxLength": 120 },
+        "لغة_الإدخال": { "type": "string", "enum": ["de", "ar"] },
+        "مفضلة": { "type": "boolean" },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_الكلمة",
+        "معرف_المستخدم",
+        "الكلمة_الألمانية",
+        "الصيغة_المعيارية",
+        "الكلمة_الأصلية",
+        "نوع_الكلمة",
+        "أداة_التعريف",
+        "المفرد",
+        "الجمع",
+        "التصحيح_الإملائي",
+        "لغة_الإدخال",
+        "تاريخ_الإنشاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "Meaning": {
+      "title": "Meaning",
+      "description": "Independent meaning of a word with its own translation, sentence, image URL, verb links, and learning state.",
+      "type": "object",
+      "properties": {
+        "معرف_المعنى": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_الكلمة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "الترجمة_العربية": { "type": "string", "minLength": 1, "maxLength": 250 },
+        "الجملة_الألمانية": { "type": "string", "maxLength": 500 },
+        "ترجمة_الجملة": { "type": "string", "maxLength": 500 },
+        "رابط_الصورة": { "type": "string", "maxLength": 1000 },
+        "معرفات_تصريفات_الأفعال": { "type": "array" },
+        "حالة_التعلم": {
+          "type": "string",
+          "enum": ["غير متعلمة", "قيد التعلم", "ضعيفة", "قوية"]
+        },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_المعنى",
+        "معرف_الكلمة",
+        "معرف_المستخدم",
+        "الترجمة_العربية",
+        "الجملة_الألمانية",
+        "ترجمة_الجملة",
+        "رابط_الصورة",
+        "معرفات_تصريفات_الأفعال",
+        "حالة_التعلم",
+        "تاريخ_الإنشاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "WordLink": {
+      "title": "WordLink",
+      "description": "Many-to-many link associating a word with a folder or topic.",
+      "type": "object",
+      "properties": {
+        "معرف_الارتباط": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 256 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "معرف_الكلمة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "نوع_الوجهة": { "type": "string", "enum": ["مجلد", "موضوع"] },
+        "معرف_الوجهة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "تاريخ_الربط": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_الارتباط",
+        "معرف_المستخدم",
+        "معرف_الكلمة",
+        "نوع_الوجهة",
+        "معرف_الوجهة",
+        "تاريخ_الربط"
+      ]
+    },
+    "VerbConjugation": {
+      "title": "VerbConjugation",
+      "description": "Reusable German verb conjugation across all required tenses, moods, and pronouns.",
+      "type": "object",
+      "properties": {
+        "معرف_التصريف": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "الفعل_المصدري": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "المعنى_السياقي": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "نوع_الفعل": { "type": "string", "maxLength": 60 },
+        "الفعل_المساعد": { "type": "string", "enum": ["haben", "sein", "haben/sein"] },
+        "الأزمنة": { "type": "object" },
+        "الصيغ_الإضافية": { "type": "object" },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_التصريف",
+        "معرف_المستخدم",
+        "الفعل_المصدري",
+        "المعنى_السياقي",
+        "نوع_الفعل",
+        "الفعل_المساعد",
+        "الأزمنة",
+        "الصيغ_الإضافية",
+        "تاريخ_الإنشاء"
+      ]
+    },
+    "LearningState": {
+      "title": "LearningState",
+      "description": "FSRS spaced-repetition state per meaning.",
+      "type": "object",
+      "properties": {
+        "معرف_الحالة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "معرف_الكلمة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المعنى": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "الحالة": { "type": "string", "enum": ["غير متعلمة", "قيد التعلم", "ضعيفة", "قوية"] },
+        "موعد_المراجعة_التالية": { "type": "string", "format": "date-time" },
+        "بيانات_FSRS": { "type": "object" },
+        "عدد_المراجعات": { "type": "integer" },
+        "عدد_الأخطاء": { "type": "integer" },
+        "أول_يوم_تعلم": { "type": ["string", "null"] },
+        "آخر_يوم_تذكر_ناجح": { "type": ["string", "null"] },
+        "عدد_أيام_التذكر_الناجحة": { "type": "integer" },
+        "الأنماط_المجتازة": { "type": "array", "description": "Passed quiz mode IDs required for full mastery." },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_الحالة",
+        "معرف_المستخدم",
+        "معرف_الكلمة",
+        "معرف_المعنى",
+        "الحالة",
+        "موعد_المراجعة_التالية",
+        "بيانات_FSRS",
+        "عدد_المراجعات",
+        "عدد_الأخطاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "ReviewLog": {
+      "title": "ReviewLog",
+      "description": "Immutable review history log per meaning.",
+      "type": "object",
+      "properties": {
+        "معرف_السجل": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "معرف_الكلمة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المعنى": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "التقييم": { "type": "integer" },
+        "الحالة_السابقة": { "type": "string", "enum": ["غير متعلمة", "قيد التعلم", "ضعيفة", "قوية"] },
+        "الحالة_الجديدة": { "type": "string", "enum": ["غير متعلمة", "قيد التعلم", "ضعيفة", "قوية"] },
+        "تاريخ_المراجعة": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_السجل",
+        "معرف_المستخدم",
+        "معرف_الكلمة",
+        "معرف_المعنى",
+        "التقييم",
+        "الحالة_السابقة",
+        "الحالة_الجديدة",
+        "تاريخ_المراجعة"
+      ]
+    },
+    "ImportJob": {
+      "title": "ImportJob",
+      "description": "Staged Excel bulk import progress and pending rows for resumability.",
+      "type": "object",
+      "properties": {
+        "معرف_الاستيراد": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "اسم_الملف": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "اسم_الورقة": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "نوع_الوجهة": { "type": "string", "enum": ["مجلد", "موضوع"] },
+        "معرف_الوجهة": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 128 },
+        "الحالة": { "type": "string", "enum": ["قيد_التجهيز", "قيد_المعالجة", "متوقف", "مكتمل", "فشل"] },
+        "إجمالي_الصفوف": { "type": "integer" },
+        "الصفوف_المعالجة": { "type": "integer" },
+        "الصفوف_الناجحة": { "type": "integer" },
+        "الصفوف_الفاشلة": { "type": "integer" },
+        "الصفوف_المعلقة": { "type": "array" },
+        "تاريخ_الإنشاء": { "type": "string", "format": "date-time" },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_الاستيراد",
+        "معرف_المستخدم",
+        "اسم_الملف",
+        "اسم_الورقة",
+        "نوع_الوجهة",
+        "معرف_الوجهة",
+        "الحالة",
+        "إجمالي_الصفوف",
+        "الصفوف_المعالجة",
+        "الصفوف_الناجحة",
+        "الصفوف_الفاشلة",
+        "الصفوف_المعلقة",
+        "تاريخ_الإنشاء",
+        "تاريخ_التحديث"
+      ]
+    },
+    "GrammarProgress": {
+      "title": "GrammarProgress",
+      "description": "Tracks user completion, quiz scores, and personal notes for German grammar lessons.",
+      "type": "object",
+      "properties": {
+        "معرف_التقدم": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 160 },
+        "معرف_المستخدم": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "معرف_الدرس": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$", "maxLength": 80 },
+        "مكتمل": { "type": "boolean" },
+        "أفضل_نتيجة": { "type": "integer" },
+        "عدد_المحاولات": { "type": "integer" },
+        "ملاحظات_شخصية": { "type": "string", "maxLength": 500 },
+        "تاريخ_التحديث": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "معرف_التقدم",
+        "معرف_المستخدم",
+        "معرف_الدرس",
+        "مكتمل",
+        "أفضل_نتيجة",
+        "عدد_المحاولات",
+        "ملاحظات_شخصية",
+        "تاريخ_التحديث"
+      ]
+    }
+  },
+  "firestore": {
+    "/الإعدادات/{settingsId}": {
+      "schema": { "$ref": "#/entities/AppSettings" },
+      "description": "Stores user non-secret settings (config_{uid}), global stats (stats_{uid}), and daily new-word quota (quota_{uid})."
+    },
+    "/المجلدات/{folderId}": {
+      "schema": { "$ref": "#/entities/Folder" },
+      "description": "Personal vocabulary folders and per-folder stats."
+    },
+    "/الموضوعات/{topicId}": {
+      "schema": { "$ref": "#/entities/Topic" },
+      "description": "User-created vocabulary topics."
+    },
+    "/الكلمات/{wordId}": {
+      "schema": { "$ref": "#/entities/Word" },
+      "description": "Deduplicated core word entries."
+    },
+    "/المعاني/{meaningId}": {
+      "schema": { "$ref": "#/entities/Meaning" },
+      "description": "Meanings, sentences, translations, and image URLs per word."
+    },
+    "/ارتباطات الكلمات/{linkId}": {
+      "schema": { "$ref": "#/entities/WordLink" },
+      "description": "Links words to folders or topics."
+    },
+    "/تصريفات الأفعال/{conjugationId}": {
+      "schema": { "$ref": "#/entities/VerbConjugation" },
+      "description": "Cached German verb conjugations reused across meanings and sentences."
+    },
+    "/حالة التعلم/{stateId}": {
+      "schema": { "$ref": "#/entities/LearningState" },
+      "description": "FSRS spaced-repetition learning state per meaning."
+    },
+    "/سجل المراجعات/{reviewId}": {
+      "schema": { "$ref": "#/entities/ReviewLog" },
+      "description": "Review history logs per meaning."
+    },
+    "/استيراد الكلمات/{importId}": {
+      "schema": { "$ref": "#/entities/ImportJob" },
+      "description": "Resumable staged Excel bulk import jobs."
+    },
+    "/تقدم القواعد/{progressId}": {
+      "schema": { "$ref": "#/entities/GrammarProgress" },
+      "description": "User progress, best quiz scores, and personal notes for German grammar lessons."
+    }
+  }
+}

@@ -1,0 +1,435 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAuthorizedUser() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'abuyasser918@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isOwnerData(data) {
+      return isAuthorizedUser() && data['معرف_المستخدم'] == request.auth.uid;
+    }
+
+    function isNonNegInt(val) {
+      return val is int && val >= 0;
+    }
+
+    function isValidLearningStateLabel(val) {
+      return val in ['غير متعلمة', 'قيد التعلم', 'ضعيفة', 'قوية'];
+    }
+
+    function isValidDayKey(val) {
+      return val is string && val.size() == 10 && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isValidHttpsOrEmpty(val) {
+      return val is string && val.size() <= 1000 && (val == '' || val.matches('^https://.{1,992}$'));
+    }
+
+    function docExistsIn(colName, docId) {
+      return isValidId(docId) && exists(path('/databases/' + database + '/documents/' + colName + '/' + docId));
+    }
+
+    // --- Collection Validation Blueprints ---
+
+    function isValidAppSettings(data) {
+      return data.keys().hasAll([
+        'نوع_السجل', 'معرف_المستخدم', 'نموذج_الذكاء_الاصطناعي', 'لغة_التعلم',
+        'لغة_الترجمة', 'المستوى_اللغوي', 'لغة_النطق', 'اسم_الصوت', 'سرعة_النطق',
+        'المظهر', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'نوع_السجل', 'معرف_المستخدم', 'نموذج_الذكاء_الاصطناعي', 'لغة_التعلم',
+        'لغة_الترجمة', 'المستوى_اللغوي', 'لغة_النطق', 'اسم_الصوت', 'سرعة_النطق',
+        'المظهر', 'إعدادات_FSRS', 'تاريخ_التحديث'
+      ])
+      && data['نوع_السجل'] == 'إعدادات'
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['نموذج_الذكاء_الاصطناعي'] in ['openrouter/free', 'z-ai/glm-5.3:free', 'google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-31b-it:free', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'gemini-4-hydrogen', 'gemini-3.1-flash-lite']
+      && data['لغة_التعلم'] is string && data['لغة_التعلم'].size() >= 2 && data['لغة_التعلم'].size() <= 16
+      && data['لغة_الترجمة'] is string && data['لغة_الترجمة'].size() >= 2 && data['لغة_الترجمة'].size() <= 16
+      && data['المستوى_اللغوي'] in ['A1', 'A2', 'B1', 'B2', 'C1', 'C2']
+      && data['لغة_النطق'] is string && data['لغة_النطق'].size() >= 2 && data['لغة_النطق'].size() <= 20
+      && data['اسم_الصوت'] is string && data['اسم_الصوت'].size() <= 200
+      && (data['سرعة_النطق'] is float || data['سرعة_النطق'] is int) && data['سرعة_النطق'] >= 0.4 && data['سرعة_النطق'] <= 2.0
+      && data['المظهر'] in ['light', 'dark']
+      && (!('إعدادات_FSRS' in data) || (
+        data['إعدادات_FSRS'] is map
+        && data['إعدادات_FSRS'].keys().hasAll(['requestRetention', 'maximumInterval', 'enableFuzz', 'enableShortTerm', 'sessionMaxQuestions', 'newWordsPerDay'])
+        && data['إعدادات_FSRS'].keys().hasOnly(['requestRetention', 'maximumInterval', 'enableFuzz', 'enableShortTerm', 'sessionMaxQuestions', 'newWordsPerDay'])
+        && (data['إعدادات_FSRS'].requestRetention is float || data['إعدادات_FSRS'].requestRetention is int)
+        && data['إعدادات_FSRS'].requestRetention >= 0.7
+        && data['إعدادات_FSRS'].requestRetention <= 0.97
+        && data['إعدادات_FSRS'].maximumInterval is int
+        && data['إعدادات_FSRS'].maximumInterval >= 30
+        && data['إعدادات_FSRS'].maximumInterval <= 3650
+        && data['إعدادات_FSRS'].enableFuzz is bool
+        && data['إعدادات_FSRS'].enableShortTerm is bool
+        && data['إعدادات_FSRS'].sessionMaxQuestions is int
+        && data['إعدادات_FSRS'].sessionMaxQuestions >= 5
+        && data['إعدادات_FSRS'].sessionMaxQuestions <= 50
+        && data['إعدادات_FSRS'].newWordsPerDay is int
+        && data['إعدادات_FSRS'].newWordsPerDay >= 1
+        && data['إعدادات_FSRS'].newWordsPerDay <= 200
+      ))
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidGlobalStats(data) {
+      return data.keys().hasAll([
+        'نوع_السجل', 'معرف_المستخدم', 'إجمالي_الكلمات', 'إجمالي_المعاني',
+        'الكلمات_المتعلمة', 'الكلمات_القوية', 'الكلمات_الضعيفة',
+        'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'نوع_السجل', 'معرف_المستخدم', 'إجمالي_الكلمات', 'إجمالي_المعاني',
+        'الكلمات_المتعلمة', 'الكلمات_القوية', 'الكلمات_الضعيفة',
+        'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم', 'تاريخ_التحديث'
+      ])
+      && data['نوع_السجل'] == 'إحصائيات'
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isNonNegInt(data['إجمالي_الكلمات'])
+      && isNonNegInt(data['إجمالي_المعاني'])
+      && isNonNegInt(data['الكلمات_المتعلمة'])
+      && isNonNegInt(data['الكلمات_القوية'])
+      && isNonNegInt(data['الكلمات_الضعيفة'])
+      && isNonNegInt(data['الكلمات_غير_المتعلمة'])
+      && isNonNegInt(data['الكلمات_قيد_التعلم'])
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidDailyQuota(data) {
+      return data.keys().hasAll([
+        'نوع_السجل', 'معرف_المستخدم', 'تاريخ_اليوم', 'معرفات_المعاني_الجديدة', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'نوع_السجل', 'معرف_المستخدم', 'تاريخ_اليوم', 'معرفات_المعاني_الجديدة', 'معرفات_المراجعات_اليومية', 'تاريخ_التحديث'
+      ])
+      && data['نوع_السجل'] == 'حصة_يومية'
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isValidDayKey(data['تاريخ_اليوم'])
+      && data['معرفات_المعاني_الجديدة'] is list
+      && data['معرفات_المعاني_الجديدة'].size() <= 300
+      && (data['معرفات_المعاني_الجديدة'].size() == 0 || data['معرفات_المعاني_الجديدة'][0] is string)
+      && (!('معرفات_المراجعات_اليومية' in data) || (
+        data['معرفات_المراجعات_اليومية'] is list
+        && data['معرفات_المراجعات_اليومية'].size() <= 500
+        && (data['معرفات_المراجعات_اليومية'].size() == 0 || data['معرفات_المراجعات_اليومية'][0] is string)
+      ))
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidFolder(data, docId) {
+      return data.keys().hasAll([
+        'معرف_المجلد', 'معرف_المستخدم', 'الاسم', 'الوصف',
+        'إجمالي_الكلمات', 'الكلمات_المتعلمة', 'الكلمات_القوية',
+        'الكلمات_الضعيفة', 'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم',
+        'الكلمات_المستحقة', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_المجلد', 'معرف_المستخدم', 'الاسم', 'الوصف', 'قيد_المذاكرة',
+        'إجمالي_الكلمات', 'الكلمات_المتعلمة', 'الكلمات_القوية',
+        'الكلمات_الضعيفة', 'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم',
+        'الكلمات_المستحقة', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data['معرف_المجلد'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['الاسم'] is string && data['الاسم'].size() >= 1 && data['الاسم'].size() <= 100
+      && data['الوصف'] is string && data['الوصف'].size() <= 300
+      && (!('قيد_المذاكرة' in data) || data['قيد_المذاكرة'] is bool)
+      && isNonNegInt(data['إجمالي_الكلمات'])
+      && isNonNegInt(data['الكلمات_المتعلمة'])
+      && isNonNegInt(data['الكلمات_القوية'])
+      && isNonNegInt(data['الكلمات_الضعيفة'])
+      && isNonNegInt(data['الكلمات_غير_المتعلمة'])
+      && isNonNegInt(data['الكلمات_قيد_التعلم'])
+      && isNonNegInt(data['الكلمات_المستحقة'])
+      && data['تاريخ_الإنشاء'] is timestamp
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidTopic(data, docId) {
+      return data.keys().hasAll([
+        'معرف_الموضوع', 'معرف_المستخدم', 'الاسم', 'الوصف',
+        'عدد_الكلمات', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_الموضوع', 'معرف_المستخدم', 'الاسم', 'الوصف', 'قيد_المذاكرة',
+        'عدد_الكلمات', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data['معرف_الموضوع'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['الاسم'] is string && data['الاسم'].size() >= 1 && data['الاسم'].size() <= 100
+      && data['الوصف'] is string && data['الوصف'].size() <= 300
+      && (!('قيد_المذاكرة' in data) || data['قيد_المذاكرة'] is bool)
+      && isNonNegInt(data['عدد_الكلمات'])
+      && data['تاريخ_الإنشاء'] is timestamp
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidWord(data, docId) {
+      return data.keys().hasAll([
+        'معرف_الكلمة', 'معرف_المستخدم', 'الكلمة_الألمانية', 'الصيغة_المعيارية',
+        'الكلمة_الأصلية', 'نوع_الكلمة', 'أداة_التعريف', 'المفرد', 'الجمع',
+        'التصحيح_الإملائي', 'لغة_الإدخال', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_الكلمة', 'معرف_المستخدم', 'الكلمة_الألمانية', 'الصيغة_المعيارية',
+        'الكلمة_الأصلية', 'نوع_الكلمة', 'أداة_التعريف', 'المفرد', 'الجمع',
+        'التصحيح_الإملائي', 'لغة_الإدخال', 'مفضلة', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data['معرف_الكلمة'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['الكلمة_الألمانية'] is string && data['الكلمة_الألمانية'].size() >= 1 && data['الكلمة_الألمانية'].size() <= 120
+      && data['الصيغة_المعيارية'] is string && data['الصيغة_المعيارية'].size() >= 1 && data['الصيغة_المعيارية'].size() <= 120
+      && data['الكلمة_الأصلية'] is string && data['الكلمة_الأصلية'].size() >= 1 && data['الكلمة_الأصلية'].size() <= 120
+      && data['نوع_الكلمة'] in ['اسم', 'فعل', 'صفة', 'ظرف', 'حرف_جر', 'ضمير', 'أداة_ربط', 'تعبير', 'أخرى']
+      && data['أداة_التعريف'] is string && data['أداة_التعريف'].size() <= 20
+      && data['المفرد'] is string && data['المفرد'].size() <= 120
+      && data['الجمع'] is string && data['الجمع'].size() <= 120
+      && data['التصحيح_الإملائي'] is string && data['التصحيح_الإملائي'].size() <= 120
+      && data['لغة_الإدخال'] in ['de', 'ar']
+      && (!('مفضلة' in data) || data['مفضلة'] is bool)
+      && data['تاريخ_الإنشاء'] is timestamp
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidMeaning(data, docId) {
+      return data.keys().hasAll([
+        'معرف_المعنى', 'معرف_الكلمة', 'معرف_المستخدم', 'الترجمة_العربية',
+        'الجملة_الألمانية', 'ترجمة_الجملة', 'رابط_الصورة',
+        'معرفات_تصريفات_الأفعال', 'حالة_التعلم', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_المعنى', 'معرف_الكلمة', 'معرف_المستخدم', 'الترجمة_العربية',
+        'الجملة_الألمانية', 'ترجمة_الجملة', 'رابط_الصورة',
+        'معرفات_تصريفات_الأفعال', 'حالة_التعلم', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data['معرف_المعنى'] == docId
+      && isValidId(data['معرف_الكلمة'])
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['الترجمة_العربية'] is string && data['الترجمة_العربية'].size() >= 1 && data['الترجمة_العربية'].size() <= 250
+      && data['الجملة_الألمانية'] is string && data['الجملة_الألمانية'].size() <= 500
+      && data['ترجمة_الجملة'] is string && data['ترجمة_الجملة'].size() <= 500
+      && isValidHttpsOrEmpty(data['رابط_الصورة'])
+      && data['معرفات_تصريفات_الأفعال'] is list
+      && data['معرفات_تصريفات_الأفعال'].size() <= 15
+      && (data['معرفات_تصريفات_الأفعال'].size() == 0 || data['معرفات_تصريفات_الأفعال'][0] is string)
+      && isValidLearningStateLabel(data['حالة_التعلم'])
+      && data['تاريخ_الإنشاء'] is timestamp
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidWordLink(data, docId) {
+      return data.keys().hasAll([
+        'معرف_الارتباط', 'معرف_المستخدم', 'معرف_الكلمة', 'نوع_الوجهة', 'معرف_الوجهة', 'تاريخ_الربط'
+      ])
+      && data.keys().hasOnly([
+        'معرف_الارتباط', 'معرف_المستخدم', 'معرف_الكلمة', 'نوع_الوجهة', 'معرف_الوجهة', 'تاريخ_الربط'
+      ])
+      && data['معرف_الارتباط'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isValidId(data['معرف_الكلمة'])
+      && data['نوع_الوجهة'] in ['مجلد', 'موضوع']
+      && isValidId(data['معرف_الوجهة'])
+      && data['تاريخ_الربط'] == request.time;
+    }
+
+    function isValidVerbConjugation(data, docId) {
+      return data.keys().hasAll([
+        'معرف_التصريف', 'معرف_المستخدم', 'الفعل_المصدري', 'المعنى_السياقي',
+        'نوع_الفعل', 'الفعل_المساعد', 'الأزمنة', 'الصيغ_الإضافية', 'تاريخ_الإنشاء'
+      ])
+      && data.keys().hasOnly([
+        'معرف_التصريف', 'معرف_المستخدم', 'الفعل_المصدري', 'المعنى_السياقي',
+        'نوع_الفعل', 'الفعل_المساعد', 'الأزمنة', 'الصيغ_الإضافية', 'تاريخ_الإنشاء'
+      ])
+      && data['معرف_التصريف'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['الفعل_المصدري'] is string && data['الفعل_المصدري'].size() >= 1 && data['الفعل_المصدري'].size() <= 100
+      && data['المعنى_السياقي'] is string && data['المعنى_السياقي'].size() >= 1 && data['المعنى_السياقي'].size() <= 200
+      && data['نوع_الفعل'] is string && data['نوع_الفعل'].size() >= 1 && data['نوع_الفعل'].size() <= 60
+      && data['الفعل_المساعد'] in ['haben', 'sein', 'haben/sein']
+      && data['الأزمنة'] is map
+      && data['الأزمنة'].keys().hasOnly(['Präsens', 'Präteritum', 'Perfekt', 'Plusquamperfekt', 'Futur I', 'Futur II'])
+      && data['الصيغ_الإضافية'] is map
+      && data['الصيغ_الإضافية'].keys().hasOnly(['Imperativ', 'Konjunktiv I', 'Konjunktiv II', 'Infinitiv', 'Partizip I', 'Partizip II'])
+      && data['تاريخ_الإنشاء'] is timestamp;
+    }
+
+    function isValidLearningState(data, docId) {
+      return data.keys().hasAll([
+        'معرف_الحالة', 'معرف_المستخدم', 'معرف_الكلمة', 'معرف_المعنى',
+        'الحالة', 'موعد_المراجعة_التالية', 'بيانات_FSRS',
+        'عدد_المراجعات', 'عدد_الأخطاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_الحالة', 'معرف_المستخدم', 'معرف_الكلمة', 'معرف_المعنى',
+        'الحالة', 'موعد_المراجعة_التالية', 'بيانات_FSRS',
+        'عدد_المراجعات', 'عدد_الأخطاء', 'أول_يوم_تعلم',
+        'آخر_يوم_تذكر_ناجح', 'عدد_أيام_التذكر_الناجحة', 'الأنماط_المجتازة', 'تاريخ_التحديث'
+      ])
+      && data['معرف_الحالة'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isValidId(data['معرف_الكلمة'])
+      && isValidId(data['معرف_المعنى'])
+      && isValidLearningStateLabel(data['الحالة'])
+      && data['موعد_المراجعة_التالية'] is timestamp
+      && data['بيانات_FSRS'] is map
+      && data['بيانات_FSRS'].keys().hasOnly(['due', 'stability', 'difficulty', 'elapsed_days', 'scheduled_days', 'learning_steps', 'reps', 'lapses', 'state', 'last_review'])
+      && isNonNegInt(data['عدد_المراجعات'])
+      && isNonNegInt(data['عدد_الأخطاء'])
+      && (!('أول_يوم_تعلم' in data) || data['أول_يوم_تعلم'] == null || isValidDayKey(data['أول_يوم_تعلم']))
+      && (!('آخر_يوم_تذكر_ناجح' in data) || data['آخر_يوم_تذكر_ناجح'] == null || isValidDayKey(data['آخر_يوم_تذكر_ناجح']))
+      && (!('عدد_أيام_التذكر_الناجحة' in data) || isNonNegInt(data['عدد_أيام_التذكر_الناجحة']))
+      && (!('الأنماط_المجتازة' in data) || (data['الأنماط_المجتازة'] is list && data['الأنماط_المجتازة'].size() <= 20 && (data['الأنماط_المجتازة'].size() == 0 || (data['الأنماط_المجتازة'][0] is string && data['الأنماط_المجتازة'][0].size() <= 40))))
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidReviewLog(data, docId) {
+      return data.keys().hasAll([
+        'معرف_السجل', 'معرف_المستخدم', 'معرف_الكلمة', 'معرف_المعنى',
+        'التقييم', 'الحالة_السابقة', 'الحالة_الجديدة', 'تاريخ_المراجعة'
+      ])
+      && data.keys().hasOnly([
+        'معرف_السجل', 'معرف_المستخدم', 'معرف_الكلمة', 'معرف_المعنى',
+        'التقييم', 'الحالة_السابقة', 'الحالة_الجديدة', 'تاريخ_المراجعة'
+      ])
+      && data['معرف_السجل'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isValidId(data['معرف_الكلمة'])
+      && isValidId(data['معرف_المعنى'])
+      && data['التقييم'] is int && data['التقييم'] >= 1 && data['التقييم'] <= 4
+      && isValidLearningStateLabel(data['الحالة_السابقة'])
+      && isValidLearningStateLabel(data['الحالة_الجديدة'])
+      && data['تاريخ_المراجعة'] == request.time;
+    }
+
+    function isValidImportJob(data, docId) {
+      return data.keys().hasAll([
+        'معرف_الاستيراد', 'معرف_المستخدم', 'اسم_الملف', 'اسم_الورقة',
+        'نوع_الوجهة', 'معرف_الوجهة', 'الحالة', 'إجمالي_الصفوف',
+        'الصفوف_المعالجة', 'الصفوف_الناجحة', 'الصفوف_الفاشلة',
+        'الصفوف_المعلقة', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_الاستيراد', 'معرف_المستخدم', 'اسم_الملف', 'اسم_الورقة',
+        'نوع_الوجهة', 'معرف_الوجهة', 'الحالة', 'إجمالي_الصفوف',
+        'الصفوف_المعالجة', 'الصفوف_الناجحة', 'الصفوف_الفاشلة',
+        'الصفوف_المعلقة', 'تاريخ_الإنشاء', 'تاريخ_التحديث'
+      ])
+      && data['معرف_الاستيراد'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && data['اسم_الملف'] is string && data['اسم_الملف'].size() >= 1 && data['اسم_الملف'].size() <= 200
+      && data['اسم_الورقة'] is string && data['اسم_الورقة'].size() >= 1 && data['اسم_الورقة'].size() <= 120
+      && data['نوع_الوجهة'] in ['مجلد', 'موضوع']
+      && isValidId(data['معرف_الوجهة'])
+      && data['الحالة'] in ['قيد_التجهيز', 'قيد_المعالجة', 'متوقف', 'مكتمل', 'فشل']
+      && isNonNegInt(data['إجمالي_الصفوف'])
+      && isNonNegInt(data['الصفوف_المعالجة'])
+      && isNonNegInt(data['الصفوف_الناجحة'])
+      && isNonNegInt(data['الصفوف_الفاشلة'])
+      && data['الصفوف_المعلقة'] is list && data['الصفوف_المعلقة'].size() <= 200
+      && (data['الصفوف_المعلقة'].size() == 0 || data['الصفوف_المعلقة'][0] is map)
+      && data['تاريخ_الإنشاء'] is timestamp
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    function isValidGrammarProgress(data, docId) {
+      return data.keys().hasAll([
+        'معرف_التقدم', 'معرف_المستخدم', 'معرف_الدرس', 'مكتمل',
+        'أفضل_نتيجة', 'عدد_المحاولات', 'ملاحظات_شخصية', 'تاريخ_التحديث'
+      ])
+      && data.keys().hasOnly([
+        'معرف_التقدم', 'معرف_المستخدم', 'معرف_الدرس', 'مكتمل',
+        'أفضل_نتيجة', 'عدد_المحاولات', 'ملاحظات_شخصية', 'تاريخ_التحديث'
+      ])
+      && data['معرف_التقدم'] == docId
+      && data['معرف_المستخدم'] == request.auth.uid
+      && isValidId(data['معرف_الدرس']) && data['معرف_الدرس'].size() <= 80
+      && data['مكتمل'] is bool
+      && data['أفضل_نتيجة'] is int && data['أفضل_نتيجة'] >= 0 && data['أفضل_نتيجة'] <= 100
+      && isNonNegInt(data['عدد_المحاولات'])
+      && data['ملاحظات_شخصية'] is string && data['ملاحظات_شخصية'].size() <= 500
+      && data['تاريخ_التحديث'] == request.time;
+    }
+
+    // --- Collection Router (Arabic Collection Names) ---
+    match /{collectionName}/{docId} {
+
+      allow list: if isOwnerData(existing()) && collectionName in [
+        'الإعدادات', 'المجلدات', 'الموضوعات', 'الكلمات', 'المعاني',
+        'ارتباطات الكلمات', 'تصريفات الأفعال', 'حالة التعلم',
+        'سجل المراجعات', 'استيراد الكلمات', 'تقدم القواعد'
+      ];
+
+      allow get: if isValidId(docId) && isAuthorizedUser() && collectionName in [
+        'الإعدادات', 'المجلدات', 'الموضوعات', 'الكلمات', 'المعاني',
+        'ارتباطات الكلمات', 'تصريفات الأفعال', 'حالة التعلم',
+        'سجل المراجعات', 'استيراد الكلمات', 'تقدم القواعد'
+      ] && (
+        resource == null
+          ? (collectionName != 'الإعدادات' || docId == 'config_' + request.auth.uid || docId == 'stats_' + request.auth.uid || docId == 'quota_' + request.auth.uid)
+          : isOwnerData(existing())
+      );
+
+      allow create: if isAuthorizedUser() && isValidId(docId) && (
+        (collectionName == 'الإعدادات' && ((docId == 'config_' + request.auth.uid && isValidAppSettings(incoming())) || (docId == 'stats_' + request.auth.uid && isValidGlobalStats(incoming())) || (docId == 'quota_' + request.auth.uid && isValidDailyQuota(incoming())))) ||
+        (collectionName == 'المجلدات' && isValidFolder(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time) ||
+        (collectionName == 'الموضوعات' && isValidTopic(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time) ||
+        (collectionName == 'الكلمات' && isValidWord(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time) ||
+        (collectionName == 'المعاني' && isValidMeaning(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time && (docExistsIn('الكلمات', incoming()['معرف_الكلمة']) || existsAfter(path('/databases/' + database + '/documents/الكلمات/' + incoming()['معرف_الكلمة'])))) ||
+        (collectionName == 'ارتباطات الكلمات' && isValidWordLink(incoming(), docId) && (docExistsIn('الكلمات', incoming()['معرف_الكلمة']) || existsAfter(path('/databases/' + database + '/documents/الكلمات/' + incoming()['معرف_الكلمة']))) && ((incoming()['نوع_الوجهة'] == 'مجلد' && docExistsIn('المجلدات', incoming()['معرف_الوجهة'])) || (incoming()['نوع_الوجهة'] == 'موضوع' && docExistsIn('الموضوعات', incoming()['معرف_الوجهة'])))) ||
+        (collectionName == 'تصريفات الأفعال' && isValidVerbConjugation(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time) ||
+        (collectionName == 'حالة التعلم' && isValidLearningState(incoming(), docId) && (docExistsIn('المعاني', incoming()['معرف_المعنى']) || existsAfter(path('/databases/' + database + '/documents/المعاني/' + incoming()['معرف_المعنى'])))) ||
+        (collectionName == 'سجل المراجعات' && isValidReviewLog(incoming(), docId)) ||
+        (collectionName == 'استيراد الكلمات' && isValidImportJob(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == request.time) ||
+        (collectionName == 'تقدم القواعد' && isValidGrammarProgress(incoming(), docId))
+      );
+
+      allow update: if isAuthorizedUser() && isValidId(docId) && isOwnerData(existing()) && (
+        (collectionName == 'الإعدادات' && existing()['نوع_السجل'] == 'إعدادات' && isValidAppSettings(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['نموذج_الذكاء_الاصطناعي', 'لغة_التعلم', 'لغة_الترجمة', 'المستوى_اللغوي', 'لغة_النطق', 'اسم_الصوت', 'سرعة_النطق', 'المظهر', 'إعدادات_FSRS', 'تاريخ_التحديث'])) ||
+        (collectionName == 'الإعدادات' && existing()['نوع_السجل'] == 'إحصائيات' && isValidGlobalStats(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['إجمالي_الكلمات', 'إجمالي_المعاني', 'الكلمات_المتعلمة', 'الكلمات_القوية', 'الكلمات_الضعيفة', 'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم', 'تاريخ_التحديث'])) ||
+        (collectionName == 'الإعدادات' && docId == 'quota_' + request.auth.uid && existing()['نوع_السجل'] == 'حصة_يومية' && isValidDailyQuota(incoming()) && incoming().diff(existing()).affectedKeys().hasOnly(['تاريخ_اليوم', 'معرفات_المعاني_الجديدة', 'معرفات_المراجعات_اليومية', 'تاريخ_التحديث'])) ||
+        (collectionName == 'المجلدات' && isValidFolder(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming().diff(existing()).affectedKeys().hasOnly(['الاسم', 'الوصف', 'قيد_المذاكرة', 'إجمالي_الكلمات', 'الكلمات_المتعلمة', 'الكلمات_القوية', 'الكلمات_الضعيفة', 'الكلمات_غير_المتعلمة', 'الكلمات_قيد_التعلم', 'الكلمات_المستحقة', 'تاريخ_التحديث'])) ||
+        (collectionName == 'الموضوعات' && isValidTopic(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming().diff(existing()).affectedKeys().hasOnly(['الاسم', 'الوصف', 'قيد_المذاكرة', 'عدد_الكلمات', 'تاريخ_التحديث'])) ||
+        (collectionName == 'الكلمات' && isValidWord(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming().diff(existing()).affectedKeys().hasOnly(['الكلمة_الألمانية', 'الصيغة_المعيارية', 'الكلمة_الأصلية', 'نوع_الكلمة', 'أداة_التعريف', 'المفرد', 'الجمع', 'التصحيح_الإملائي', 'مفضلة', 'تاريخ_التحديث'])) ||
+        (collectionName == 'المعاني' && isValidMeaning(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming()['معرف_الكلمة'] == existing()['معرف_الكلمة'] && incoming().diff(existing()).affectedKeys().hasOnly(['الترجمة_العربية', 'الجملة_الألمانية', 'ترجمة_الجملة', 'رابط_الصورة', 'معرفات_تصريفات_الأفعال', 'حالة_التعلم', 'تاريخ_التحديث'])) ||
+        (collectionName == 'تصريفات الأفعال' && isValidVerbConjugation(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming().diff(existing()).affectedKeys().hasOnly(['المعنى_السياقي', 'نوع_الفعل', 'الفعل_المساعد', 'الأزمنة', 'الصيغ_الإضافية'])) ||
+        (collectionName == 'حالة التعلم' && isValidLearningState(incoming(), docId) && incoming()['معرف_الكلمة'] == existing()['معرف_الكلمة'] && incoming()['معرف_المعنى'] == existing()['معرف_المعنى'] && incoming().diff(existing()).affectedKeys().hasOnly(['الحالة', 'موعد_المراجعة_التالية', 'بيانات_FSRS', 'عدد_المراجعات', 'عدد_الأخطاء', 'أول_يوم_تعلم', 'آخر_يوم_تذكر_ناجح', 'عدد_أيام_التذكر_الناجحة', 'الأنماط_المجتازة', 'تاريخ_التحديث'])) ||
+        (collectionName == 'استيراد الكلمات' && isValidImportJob(incoming(), docId) && incoming()['تاريخ_الإنشاء'] == existing()['تاريخ_الإنشاء'] && incoming().diff(existing()).affectedKeys().hasOnly(['الحالة', 'الصفوف_المعالجة', 'الصفوف_الناجحة', 'الصفوف_الفاشلة', 'الصفوف_المعلقة', 'تاريخ_التحديث'])) ||
+        (collectionName == 'تقدم القواعد' && isValidGrammarProgress(incoming(), docId) && incoming()['معرف_الدرس'] == existing()['معرف_الدرس'] && incoming().diff(existing()).affectedKeys().hasOnly(['مكتمل', 'أفضل_نتيجة', 'عدد_المحاولات', 'ملاحظات_شخصية', 'تاريخ_التحديث']))
+      );
+
+      allow delete: if isValidId(docId) && isOwnerData(existing()) && collectionName in [
+        'المجلدات', 'الموضوعات', 'الكلمات', 'المعاني',
+        'ارتباطات الكلمات', 'تصريفات الأفعال', 'حالة التعلم', 'استيراد الكلمات', 'تقدم القواعد'
+      ];
+    }
+  }
+}

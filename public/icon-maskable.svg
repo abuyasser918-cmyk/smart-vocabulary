@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="svMaskBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563EB" />
+      <stop offset="100%" stop-color="#1D4ED8" />
+    </linearGradient>
+  </defs>
+  <!-- Full-bleed opaque background for Android maskable & iOS apple-touch-icon -->
+  <rect width="512" height="512" fill="url(#svMaskBg)" />
+  <!-- Centered emblem scaled strictly inside safe zone (~64% inner area) -->
+  <g transform="translate(132, 152) scale(0.775)">
+    <path d="M16 24 C16 10.7 26.7 0 40 0 L152 0 L152 248 L40 248 C26.7 248 16 237.3 16 224 Z" fill="#FFFFFF" opacity="0.97" />
+    <path d="M168 0 L280 0 C293.3 0 304 10.7 304 24 L304 224 C304 237.3 293.3 248 280 248 L168 248 Z" fill="#EFF6FF" />
+    <rect x="152" y="0" width="16" height="248" fill="#DBEAFE" />
+    <rect x="44" y="44" width="80" height="14" rx="7" fill="#0284C7" />
+    <rect x="44" y="78" width="64" height="14" rx="7" fill="#E11D48" />
+    <rect x="44" y="112" width="74" height="14" rx="7" fill="#059669" />
+    <rect x="44" y="146" width="56" height="14" rx="7" fill="#D97706" />
+    <rect x="196" y="48" width="80" height="14" rx="7" fill="#2563EB" />
+    <rect x="196" y="84" width="68" height="12" rx="6" fill="#94A3B8" />
+    <rect x="196" y="116" width="76" height="12" rx="6" fill="#94A3B8" />
+    <rect x="196" y="148" width="52" height="12" rx="6" fill="#94A3B8" />
+    <rect x="44" y="192" width="80" height="20" rx="10" fill="#EFF6FF" />
+    <rect x="196" y="192" width="80" height="20" rx="10" fill="#2563EB" opacity="0.16" />
+  </g>
+</svg>

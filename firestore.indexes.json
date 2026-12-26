@@ -1,0 +1,79 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "المجلدات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "تاريخ_الإنشاء", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "الموضوعات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "تاريخ_الإنشاء", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "الكلمات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "الصيغة_المعيارية", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "المعاني",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "معرف_الكلمة", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ارتباطات الكلمات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "نوع_الوجهة", "order": "ASCENDING" },
+        { "fieldPath": "معرف_الوجهة", "order": "ASCENDING" },
+        { "fieldPath": "تاريخ_الربط", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "ارتباطات الكلمات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "معرف_الكلمة", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "تصريفات الأفعال",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "الفعل_المصدري", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "حالة التعلم",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "موعد_المراجعة_التالية", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "استيراد الكلمات",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "معرف_المستخدم", "order": "ASCENDING" },
+        { "fieldPath": "تاريخ_الإنشاء", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": []
+}
