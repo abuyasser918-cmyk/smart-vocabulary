@@ -557,7 +557,7 @@ export interface PublicPushDeviceSummary {
 export interface PushScheduleConfig {
   enabled: boolean;
   intervalMinutes: number;
-  scope: 'active' | 'all';
+  scope: 'active' | 'all' | 'today';
   soundEnabled?: boolean;
   timezone: 'Asia/Dubai';
   startHour: number;
@@ -604,12 +604,12 @@ export function getPushStatusApi() {
 }
 
 export function syncReminderQueueApi(params: {
-  scope: 'active' | 'all';
+  scope: 'active' | 'all' | 'today';
   cards: ReminderPushCard[];
 }) {
   return authorizedPost<{
     syncedCount: number;
-    scope: 'active' | 'all';
+    scope: 'active' | 'all' | 'today';
     updatedAt: string;
   }>('/api/push/sync-reminders', params, 1);
 }
@@ -644,7 +644,7 @@ export function deletePushDeviceApi(params: { deviceId: string }) {
 export function updatePushScheduleConfigApi(params: {
   enabled?: boolean;
   intervalMinutes?: number;
-  scope?: 'active' | 'all';
+  scope?: 'active' | 'all' | 'today';
   soundEnabled?: boolean;
 }) {
   return authorizedPost<{ config: PushScheduleConfig }>('/api/push/config', params, 1);

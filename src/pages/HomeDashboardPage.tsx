@@ -424,7 +424,9 @@ export function HomeDashboardPage({
             }`}
           />
           <span className="font-bold text-[#111827] dark:text-slate-100">
-            تذكّر (الكلمات الضعيفة والصعبة)
+            {tadhakkurPrefs.scope === 'today'
+              ? 'تذكّر (كلمات اليوم — الكل)'
+              : 'تذكّر (الكلمات الضعيفة والصعبة)'}
           </span>
           <span aria-hidden="true" className="text-[#94A3B8]">
             ·
@@ -438,7 +440,11 @@ export function HomeDashboardPage({
             ·
           </span>
           <span className="text-[#64748B] dark:text-slate-400">
-            {tadhakkurPrefs.scope === 'active' ? 'الأقسام قيد المذاكرة' : 'جميع الأقسام'}
+            {tadhakkurPrefs.scope === 'today'
+              ? 'جميع كلمات اليوم عدا وقت الحظر'
+              : tadhakkurPrefs.scope === 'active'
+              ? 'الأقسام قيد المذاكرة'
+              : 'جميع الأقسام'}
           </span>
         </div>
 

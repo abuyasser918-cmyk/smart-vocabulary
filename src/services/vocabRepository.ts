@@ -1018,7 +1018,13 @@ export async function fetchWordsForGlobalReview(params: {
 
 // --- Tadhakkur (Smart Notifications) ---
 
-export type TadhakkurReason = 'ضعيفة' | 'صعبة' | 'ضعيفة وصعبة';
+export type TadhakkurReason =
+  | 'ضعيفة'
+  | 'صعبة'
+  | 'ضعيفة وصعبة'
+  | 'كلمة اليوم'
+  | 'مراجعة اليوم'
+  | 'كلمة جديدة';
 
 export interface TadhakkurWordCandidate {
   item: WordWithDetails;
@@ -1081,6 +1087,99 @@ export async function fetchWeakAndHardWordsForReminder(params: {
     candidates,
     activeTargetsCount: Number(rec.activeTargetsCount ?? 0),
     totalWeakOrHardInAllSections: Number(rec.totalWeakOrHardInAllSections ?? 0),
+  };
+}
+
+export async function fetchTodayWordsForReminder(params: {
+  userId: string;
+  newWordsPerDay: number;
+  sessionMaxQuestions?: number;
+  maxItems?: number;
+}): Promise<{
+  candidates: TadhakkurWordCandidate[];
+  activeTargetsCount: number;
+  totalWeakOrHardInAllSections: number;
+}> {
+  const plan = await fetchGlobalDailySessionPlan({
+    userId: params.userId,
+    newWordsPerDay: params.newWordsPerDay,
+    sessionMaxQuestions: params.sessionMaxQuestions,
+    hydrateScope: 'daily',
+    withConjugations: false,
+    maxItems: params.maxItems ?? 5000,
+  });
+
+  const candidates: TadhakkurWordCandidate[] = [];
+  const seenMeaningIds = new Set<string>();
+
+  for (const item of plan.dailyItems) {
+    for (const meaning of item.meanings) {
+      if (!meaning || seenMeaningIds.has(meaning.id)) continue;
+      seenMeaningIds.add(meaning.id);
+
+      const learningState = item.learningStates[meaning.id];
+      const difficulty = Number(learningState?.fsrsData?.difficulty ?? 0);
+      const lapseCount = Number(learningState?.lapseCount ?? 0);
+      const isRelearning = Number(learningState?.fsrsData?.state ?? 0) === 3;
+      const isWeak = (learningState?.status ?? meaning.learningStatus) === 'ضعيفة';
+      const isHard =
+        Boolean(learningState && learningState.reviewCount > 0) &&
+        (difficulty >= 6.5 || lapseCount > 0 || isRelearning);
+
+      const reason: TadhakkurReason =
+        isWeak && isHard
+          ? 'ضعيفة وصعبة'
+          : isWeak
+          ? 'ضعيفة'
+          : isHard
+          ? 'صعبة'
+          : !learningState || learningState.reviewCount <= 0
+          ? 'كلمة جديدة'
+          : 'مراجعة اليوم';
+
+      const singleMeaningItem: WordWithDetails = {
+        ...item,
+        meanings: [meaning],
+      };
+
+      const safeState: LearningState = learningState ?? {
+        id: meaning.id,
+        userId: params.userId,
+        wordId: item.word.id,
+        meaningId: meaning.id,
+        status: meaning.learningStatus,
+        nextReviewAt: new Date().toISOString(),
+        fsrsData: {
+          due: new Date().toISOString(),
+          stability: 0,
+          difficulty: 0,
+          elapsed_days: 0,
+          scheduled_days: 0,
+          learning_steps: 0,
+          reps: 0,
+          lapses: 0,
+          state: 0,
+        },
+        reviewCount: 0,
+        lapseCount: 0,
+      };
+
+      candidates.push({
+        item: singleMeaningItem,
+        meaning,
+        learningState: safeState,
+        reason,
+        difficulty,
+        lapseCount,
+        sources: [],
+      });
+    }
+  }
+
+  return {
+    candidates,
+    activeTargetsCount: plan.activeStudySummary.activeTargets.length,
+    totalWeakOrHardInAllSections: candidates.length,
   };
 }
 
@@ -1789,6 +1888,7 @@ export async function fetchGlobalDailySessionPlan(params: {
   activeScope?: ActiveStudyScope;
   preloadedStates?: LearningState[];
   preloadedQuotaState?: { newMeaningIds: Set<string>; reviewedMeaningIds: Set<string> };
+  maxItems?: number;
 }): Promise<GlobalDailySessionPlan> {
   const now = new Date();
   const hydrateScope = params.hydrateScope ?? 'none';
@@ -1822,7 +1922,14 @@ export async function fetchGlobalDailySessionPlan(params: {
       : hydrateScope === 'due'
       ? 'scheduled_only'
       : 'all_respecting_quota';
-  const maxItems = hydrateScope === 'daily' ? 250 : hydrateScope === 'due' ? 150 : 120;
+  const maxItems =
+    typeof params.maxItems === 'number' && Number.isFinite(params.maxItems) && params.maxItems >= 1
+      ? Math.floor(params.maxItems)
+      : hydrateScope === 'daily'
+      ? 250
+      : hydrateScope === 'due'
+      ? 150
+      : 120;
 
   const { data, error } = await supabase.rpc('rpc_get_daily_session_queue', {
     p_scope_mode: 'global',

@@ -1,6 +1,64 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import * as XLSX from 'xlsx';
 import type { PronounForms, VerbConjugation, WordWithDetails } from '../types/vocab';
 import { isValidImageUrlInput, normalizeImageUrl } from './imageUrlService';
+
+async function saveWorkbookForPlatform(
+  workbook: XLSX.WorkBook,
+  fileName: string,
+  shareTitle: string
+): Promise<'shared' | 'downloaded'> {
+  let isNative = false;
+  try {
+    isNative = Capacitor.isNativePlatform();
+  } catch {
+    isNative = false;
+  }
+
+  if (!isNative) {
+    XLSX.writeFile(workbook, fileName);
+    return 'downloaded';
+  }
+
+  const base64Data = XLSX.write(workbook, { bookType: 'xlsx', type: 'base64' }) as string;
+
+  // Save a copy to public app Documents folder (best-effort, no extra permissions needed on Android 11+)
+  try {
+    await Filesystem.writeFile({
+      path: `SmartVocabulary/${fileName}`,
+      data: base64Data,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+  } catch {
+    // Non-fatal: continue with Cache + Share sheet
+  }
+
+  // Write to Cache and open Android Share/Save sheet so user can save anywhere or share directly
+  const cacheFile = await Filesystem.writeFile({
+    path: fileName,
+    data: base64Data,
+    directory: Directory.Cache,
+    recursive: true,
+  });
+
+  try {
+    await Share.share({
+      title: shareTitle,
+      dialogTitle: shareTitle,
+      files: [cacheFile.uri],
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : '';
+    if (!msg.includes('cancel') && !msg.includes('dismiss')) {
+      throw err;
+    }
+  }
+
+  return 'shared';
+}
 
 export interface ParsedWorkbookInfo {
   fileName: string;
@@ -279,7 +337,11 @@ export function downloadArabicExcelTemplate(): void {
   ];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'الكلمات');
-  XLSX.writeFile(workbook, 'قالب_استيراد_المفردات.xlsx');
+  void saveWorkbookForPlatform(
+    workbook,
+    'قالب_استيراد_المفردات.xlsx',
+    'قالب استيراد المفردات'
+  );
 }
 
 export interface ExportedWordRow {
@@ -506,10 +568,10 @@ export function buildRelatedVerbExportRows(items: WordWithDetails[]): ExportedVe
   });
 }
 
-export function exportWordsWithVerbsToExcel(
-  items: WordWithDetails[],
-  targetName: string
-): { wordCount: number; verbCount: number } {
+function buildWordsWithVerbsWorkbook(items: WordWithDetails[]): {
+  workbook: XLSX.WorkBook;
+  verbCount: number;
+} {
   const rows = buildWordExportRows(items);
   const verbRows = buildRelatedVerbExportRows(items);
   const workbook = XLSX.utils.book_new();
@@ -565,16 +627,63 @@ export function exportWordsWithVerbsToExcel(
     XLSX.utils.book_append_sheet(workbook, verbsSheet, 'الأفعال المرتبطة');
   }
 
+  return { workbook, verbCount: verbRows.length };
+}
+
+export function exportWordsWithVerbsToExcel(
+  items: WordWithDetails[],
+  targetName: string
+): { wordCount: number; verbCount: number } {
+  const { workbook, verbCount } = buildWordsWithVerbsWorkbook(items);
   const safeName =
     targetName
       .trim()
       .replace(/[\\/:*?"<>|]+/g, '_')
       .replace(/\s+/g, '_')
       .slice(0, 60) || 'الكلمات';
-  XLSX.writeFile(workbook, `${safeName}_مفردات.xlsx`);
-  return { wordCount: items.length, verbCount: verbRows.length };
+  const fileName = `${safeName}_مفردات.xlsx`;
+  let isNative = false;
+  try {
+    isNative = Capacitor.isNativePlatform();
+  } catch {
+    isNative = false;
+  }
+
+  if (isNative) {
+    void saveWorkbookForPlatform(workbook, fileName, `تصدير ${targetName}`);
+  } else {
+    XLSX.writeFile(workbook, fileName);
+  }
+  return { wordCount: items.length, verbCount };
+}
+
+export async function exportWordsWithVerbsToExcelAsync(
+  items: WordWithDetails[],
+  targetName: string
+): Promise<{ wordCount: number; verbCount: number; mode: 'shared' | 'downloaded' }> {
+  const { workbook, verbCount } = buildWordsWithVerbsWorkbook(items);
+  const safeName =
+    targetName
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .replace(/\s+/g, '_')
+      .slice(0, 60) || 'الكلمات';
+  const mode = await saveWorkbookForPlatform(
+    workbook,
+    `${safeName}_مفردات.xlsx`,
+    `تصدير ${targetName}`
+  );
+  return { wordCount: items.length, verbCount, mode };
 }
 
 export function exportWordsToExcel(items: WordWithDetails[], targetName: string): number {
   return exportWordsWithVerbsToExcel(items, targetName).wordCount;
+}
+
+export async function exportWordsToExcelAsync(
+  items: WordWithDetails[],
+  targetName: string
+): Promise<{ wordCount: number; mode: 'shared' | 'downloaded' }> {
+  const res = await exportWordsWithVerbsToExcelAsync(items, targetName);
+  return { wordCount: res.wordCount, mode: res.mode };
 }

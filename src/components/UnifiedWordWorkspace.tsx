@@ -23,7 +23,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getTargetFsrsLimits } from '../db/schemaMap';
 import { formatFirestoreErrorForUser } from '../supabase/client';
-import { exportWordsToExcel } from '../services/excelService';
+import { exportWordsToExcelAsync } from '../services/excelService';
 import {
   deriveWordOverallStatus,
   formatDueStatusArabic,
@@ -683,10 +683,13 @@ export function UnifiedWordWorkspace({
         setFeedback({ type: 'warn', text: 'لا توجد كلمات لتصديرها في هذه الوجهة.' });
         return;
       }
-      const count = exportWordsToExcel(allWords, targetName);
+      const { wordCount: count, mode } = await exportWordsToExcelAsync(allWords, targetName);
       setFeedback({
         type: 'success',
-        text: `تم تصدير ${count} كلمة إلى ملف Excel بنجاح.`,
+        text:
+          mode === 'shared'
+            ? `تم تصدير ${count} كلمة وفتح نافذة المشاركة/الحفظ (Documents/SmartVocabulary).`
+            : `تم تصدير ${count} كلمة إلى ملف Excel بنجاح.`,
       });
     } catch (err) {
       setFeedback({

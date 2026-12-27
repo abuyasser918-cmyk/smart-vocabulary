@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import * as webpush from 'web-push';
 
 export const MAX_DEVICES_PER_ACCOUNT = 4;
-export const MAX_REMINDER_CARDS = 40;
+export const MAX_REMINDER_CARDS = 500;
 export const PUSH_TIMEZONE = 'Asia/Dubai';
 export const PUSH_ACTIVE_START_HOUR = 7; // 07:00 inclusive
 export const PUSH_ACTIVE_END_HOUR = 24; // 24:00 exclusive (last 10-min slot at 23:50)
@@ -49,7 +49,7 @@ export interface PublicPushDeviceSummary {
 export interface PushScheduleConfig {
   enabled: boolean;
   intervalMinutes: number;
-  scope: 'active' | 'all';
+  scope: 'active' | 'all' | 'today';
   soundEnabled: boolean;
   timezone: 'Asia/Dubai';
   startHour: number;
@@ -76,9 +76,15 @@ export interface ReminderPushCard {
 }
 
 export interface StoredReminderQueue {
-  scope: 'active' | 'all';
+  scope: 'active' | 'all' | 'today';
   updatedAt: string;
   cards: ReminderPushCard[];
+}
+
+function normalizeScope(raw: unknown): 'active' | 'all' | 'today' {
+  if (raw === 'all') return 'all';
+  if (raw === 'today') return 'today';
+  return 'active';
 }
 
 export interface RedisStoreAdapter {
@@ -566,7 +572,7 @@ export function createPushService(deps: {
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : base.enabled,
       intervalMinutes: normalizeIntervalMinutes(parsed.intervalMinutes),
-      scope: parsed.scope === 'all' ? 'all' : 'active',
+      scope: normalizeScope(parsed.scope),
       soundEnabled:
         typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : base.soundEnabled,
       timezone: PUSH_TIMEZONE,
@@ -583,7 +589,7 @@ export function createPushService(deps: {
     const raw = await redis.get(keyReminderQueue(uid));
     const parsed = parseJsonObject<Partial<StoredReminderQueue>>(raw, {});
     return {
-      scope: parsed.scope === 'all' ? 'all' : 'active',
+      scope: normalizeScope(parsed.scope),
       updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : '',
       cards: sanitizeReminderCards(parsed.cards),
     };
@@ -885,9 +891,9 @@ export function createPushService(deps: {
     async syncReminderQueue(
       uid: string,
       input: { scope?: unknown; cards?: unknown }
-    ): Promise<{ syncedCount: number; scope: 'active' | 'all'; updatedAt: string }> {
+    ): Promise<{ syncedCount: number; scope: 'active' | 'all' | 'today'; updatedAt: string }> {
       const redis = deps.getRedis();
-      const scope: 'active' | 'all' = input.scope === 'all' ? 'all' : 'active';
+      const scope = normalizeScope(input.scope);
       const cards = sanitizeReminderCards(input.cards);
       const updatedAt = new Date().toISOString();
 
@@ -957,10 +963,8 @@ export function createPushService(deps: {
             ? normalizeIntervalMinutes(patch.intervalMinutes)
             : current.intervalMinutes,
         scope:
-          patch.scope === 'all'
-            ? 'all'
-            : patch.scope === 'active'
-            ? 'active'
+          patch.scope === 'all' || patch.scope === 'active' || patch.scope === 'today'
+            ? patch.scope
             : current.scope,
         soundEnabled:
           typeof patch.soundEnabled === 'boolean' ? patch.soundEnabled : current.soundEnabled,
@@ -1153,10 +1157,15 @@ export function createPushService(deps: {
       const chosenCard = cards.length > 0 ? cards[cursor % cards.length] : null;
       const nextCursor = cards.length > 0 ? (cursor + 1) % cards.length : 0;
 
+      const isTodayScope = settings.scope === 'today';
       const payloadJson = buildRichPushPayloadJson({
         card: chosenCard,
-        fallbackTitle: 'تذكّر: حان وقت مراجعة كلماتك الضعيفة والصعبة',
-        fallbackBody: `تذكير ${slot.slotTimeLabel} بتوقيت الإمارات — افتح التطبيق لمزامنة قائمة كلماتك الضعيفة والصعبة فتصل تفاصيلها وصورها هنا تلقائيًا.`,
+        fallbackTitle: isTodayScope
+          ? 'تذكّر: حان وقت مراجعة كلمات اليوم'
+          : 'تذكّر: حان وقت مراجعة كلماتك الضعيفة والصعبة',
+        fallbackBody: isTodayScope
+          ? `تذكير ${slot.slotTimeLabel} بتوقيت الإمارات — افتح التطبيق لمزامنة جميع كلمات اليوم فتصل تفاصيلها وصورها هنا تلقائيًا.`
+          : `تذكير ${slot.slotTimeLabel} بتوقيت الإمارات — افتح التطبيق لمزامنة قائمة كلماتك الضعيفة والصعبة فتصل تفاصيلها وصورها هنا تلقائيًا.`,
         tag: opts?.bypassSlotLock ? `tadhakkur_push_manual_${Date.now()}` : `tadhakkur_push_${slot.slotId}`,
         soundEnabled: settings.soundEnabled,
         slotId: slot.slotId,

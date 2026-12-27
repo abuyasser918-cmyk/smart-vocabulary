@@ -11,6 +11,7 @@ import {
   dispatchBrowserTadhakkurNotification,
   ensureTadhakkurTickInitialized,
   getTadhakkurPrefs,
+  isWithinDubaiActiveWindow,
   pickNextTadhakkurCandidate,
   playTadhakkurChime,
   saveTadhakkurPrefs,
@@ -24,6 +25,7 @@ import {
   type TadhakkurScopeMode,
 } from '../services/tadhakkurService';
 import {
+  fetchTodayWordsForReminder,
   fetchWeakAndHardWordsForReminder,
   type TadhakkurReason,
   type TadhakkurWordCandidate,
@@ -108,11 +110,20 @@ export function TadhakkurManager({
       }
 
       inFlightScopeRef.current = scopeMode;
-      const promise = fetchWeakAndHardWordsForReminder({
-        userId,
-        scopeMode,
-        maxItems: 100,
-      })
+      const promise = (
+        scopeMode === 'today'
+          ? fetchTodayWordsForReminder({
+              userId,
+              newWordsPerDay: settings.fsrsConfig.newWordsPerDay,
+              sessionMaxQuestions: settings.fsrsConfig.sessionMaxQuestions,
+              maxItems: 5000,
+            })
+          : fetchWeakAndHardWordsForReminder({
+              userId,
+              scopeMode,
+              maxItems: 100,
+            })
+      )
         .then((res) => {
           quotaBlockedRef.current = false;
           const entry: PoolCacheEntry = {
@@ -135,6 +146,7 @@ export function TadhakkurManager({
                 intervalMinutes: latestNativePrefs.intervalMinutes,
                 soundEnabled: latestNativePrefs.soundEnabled,
                 candidates: res.candidates,
+                scope: scopeMode,
                 force: forceRefresh,
               }).catch(() => undefined);
             } else {
@@ -173,7 +185,7 @@ export function TadhakkurManager({
         }
       }
     },
-    [userId]
+    [userId, settings.fsrsConfig.newWordsPerDay, settings.fsrsConfig.sessionMaxQuestions]
   );
 
   const fireReminder = useCallback(
@@ -199,9 +211,12 @@ export function TadhakkurManager({
               effectiveScope === 'active' && pool.totalWeakOrHardInAllSections > 0;
             setActiveCandidate(null);
             setEmptyNotice({
-              message: hasInOtherSections
-                ? `لا توجد كلمات ضعيفة أو صعبة في الأقسام قيد المذاكرة حاليًا، بينما لديك ${pool.totalWeakOrHardInAllSections} كلمة ضعيفة أو صعبة في بقية الأقسام.`
-                : 'لا توجد كلمات مصنفة «ضعيفة» أو «صعبة» حاليًا. ستظهر تلقائيًا في إشعارات «تذكّر» عند تقييم كلماتك في الاختبارات.',
+              message:
+                effectiveScope === 'today'
+                  ? 'لا توجد كلمات في قائمة اليوم حاليًا. أضف كلمات جديدة أو فعّل مجلدات/موضوعات للمذاكرة.'
+                  : hasInOtherSections
+                  ? `لا توجد كلمات ضعيفة أو صعبة في الأقسام قيد المذاكرة حاليًا، بينما لديك ${pool.totalWeakOrHardInAllSections} كلمة ضعيفة أو صعبة في بقية الأقسام.`
+                  : 'لا توجد كلمات مصنفة «ضعيفة» أو «صعبة» حاليًا. ستظهر تلقائيًا في إشعارات «تذكّر» عند تقييم كلماتك في الاختبارات.',
               canSwitchToAll: hasInOtherSections,
             });
           }
@@ -238,7 +253,7 @@ export function TadhakkurManager({
           setEmptyNotice({
             message: formatFirestoreErrorForUser(
               err,
-              'تعذر تحميل قائمة الكلمات الضعيفة والصعبة الآن. حاول مرة أخرى.'
+              'تعذر تحميل قائمة كلمات التذكير الآن. حاول مرة أخرى.'
             ),
           });
         }
@@ -265,6 +280,7 @@ export function TadhakkurManager({
           intervalMinutes: next.intervalMinutes,
           soundEnabled: next.soundEnabled,
           candidates: poolRef.current.candidates,
+          scope: next.scope,
           force: true,
         }).catch(() => undefined);
       }
@@ -312,11 +328,20 @@ export function TadhakkurManager({
           continue;
         }
         changed = true;
-        if (!isWeak && !isHard) {
+        const isTodayScope = poolRef.current.scope === 'today';
+        if (!isTodayScope && !isWeak && !isHard) {
           continue;
         }
         const reason: TadhakkurReason =
-          isWeak && isHard ? 'ضعيفة وصعبة' : isWeak ? 'ضعيفة' : 'صعبة';
+          isWeak && isHard
+            ? 'ضعيفة وصعبة'
+            : isWeak
+            ? 'ضعيفة'
+            : isHard
+            ? 'صعبة'
+            : updatedState.reviewCount <= 0
+            ? 'كلمة جديدة'
+            : 'مراجعة اليوم';
         const updatedMeaning = {
           ...candidate.meaning,
           learningStatus: updatedState.status,
@@ -523,6 +548,8 @@ export function TadhakkurManager({
     const checkTick = (fromVisibilityResume = false) => {
       const latestPrefs = getTadhakkurPrefs(userId);
       if (!latestPrefs.enabled) return;
+      // Pause automatic reminders during Dubai blocked/quiet hours (00:00-06:59)
+      if (!isWithinDubaiActiveWindow()) return;
       const targetMs = ensureTadhakkurTickInitialized(userId, latestPrefs.intervalMinutes);
       if (Date.now() >= targetMs) {
         scheduleNextTadhakkurTick(userId, latestPrefs.intervalMinutes);
@@ -603,7 +630,7 @@ export function TadhakkurManager({
       {activeCandidate ? (
         <aside
           aria-live="polite"
-          aria-label="إشعار تذكّر للكلمات الضعيفة والصعبة"
+          aria-label="إشعار تذكّر الكلمات"
           className="fixed bottom-16 md:bottom-5 left-2.5 right-2.5 sm:left-4 sm:right-auto sm:w-[420px] z-50 bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-700 rounded-xl shadow-xl overflow-hidden"
         >
           {/* Card Top Header */}
@@ -620,7 +647,9 @@ export function TadhakkurManager({
                 className={`text-[11px] font-bold truncate ${
                   activeCandidate.reason.includes('ضعيفة')
                     ? 'text-[#E11D48] dark:text-rose-400'
-                    : 'text-[#D97706] dark:text-amber-400'
+                    : activeCandidate.reason.includes('صعبة')
+                    ? 'text-[#D97706] dark:text-amber-400'
+                    : 'text-[#2563EB] dark:text-blue-400'
                 }`}
               >
                 {activeCandidate.reason}

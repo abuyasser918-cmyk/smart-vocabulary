@@ -14,11 +14,18 @@ import {
   type NativeReminderMeta,
 } from '../services/nativeNotificationsService';
 import type { TadhakkurPrefs } from '../services/tadhakkurService';
-import { fetchWeakAndHardWordsForReminder } from '../services/vocabRepository';
+import {
+  fetchTodayWordsForReminder,
+  fetchWeakAndHardWordsForReminder,
+} from '../services/vocabRepository';
 
 interface AndroidLocalNotificationsCardProps {
   userId: string;
   prefs: TadhakkurPrefs;
+  dailySettings?: {
+    newWordsPerDay: number;
+    sessionMaxQuestions?: number;
+  };
 }
 
 /**
@@ -28,6 +35,7 @@ interface AndroidLocalNotificationsCardProps {
 export function AndroidLocalNotificationsCard({
   userId,
   prefs,
+  dailySettings,
 }: AndroidLocalNotificationsCardProps) {
   const isNative = isNativeAndroidApp();
   const [permission, setPermission] = useState<NativePermissionState>('prompt');
@@ -55,7 +63,7 @@ export function AndroidLocalNotificationsCard({
   useEffect(() => {
     if (!isNative) return;
     void refreshStatus();
-  }, [isNative, refreshStatus, prefs.enabled, prefs.intervalMinutes, prefs.soundEnabled]);
+  }, [isNative, refreshStatus, prefs.enabled, prefs.intervalMinutes, prefs.soundEnabled, prefs.scope]);
 
   if (!isNative) return null;
 
@@ -107,18 +115,27 @@ export function AndroidLocalNotificationsCard({
           return;
         }
       }
-      const pool = await fetchWeakAndHardWordsForReminder({
-        userId,
-        scopeMode: prefs.scope,
-        maxItems: 100,
-        forceRefresh: true,
-      });
+      const pool =
+        prefs.scope === 'today'
+          ? await fetchTodayWordsForReminder({
+              userId,
+              newWordsPerDay: dailySettings?.newWordsPerDay ?? 20,
+              sessionMaxQuestions: dailySettings?.sessionMaxQuestions,
+              maxItems: 5000,
+            })
+          : await fetchWeakAndHardWordsForReminder({
+              userId,
+              scopeMode: prefs.scope,
+              maxItems: 100,
+              forceRefresh: true,
+            });
       const updated = await syncNativeLocalReminders({
         userId,
         enabled: prefs.enabled,
         intervalMinutes: prefs.intervalMinutes,
         soundEnabled: prefs.soundEnabled,
         candidates: pool.candidates,
+        scope: prefs.scope,
         force: true,
       });
       await refreshStatus();
@@ -127,12 +144,19 @@ export function AndroidLocalNotificationsCard({
       } else if (pool.candidates.length === 0) {
         setFeedback({
           type: 'error',
-          message: 'لا توجد كلمات ضعيفة أو صعبة حالياً لجدولتها.',
+          message:
+            prefs.scope === 'today'
+              ? 'لا توجد كلمات في قائمة اليوم حالياً لجدولتها.'
+              : 'لا توجد كلمات ضعيفة أو صعبة حالياً لجدولتها.',
         });
       } else {
+        const spacingNote =
+          prefs.scope === 'today' && updated?.effectiveIntervalMinutes
+            ? ` (كل ${updated.effectiveIntervalMinutes} د لإشعار جميع كلمات اليوم البالغ عددها ${pool.candidates.length} كلمة)`
+            : '';
         setFeedback({
           type: 'success',
-          message: `تمت جدولة ${updated?.scheduledCount ?? 0} تذكير محلي داخل هاتفك بنجاح (يعمل بدون إنترنت).`,
+          message: `تمت جدولة ${updated?.scheduledCount ?? 0} تذكير محلي داخل هاتفك بنجاح${spacingNote}.`,
         });
       }
     } catch (err) {
@@ -151,11 +175,19 @@ export function AndroidLocalNotificationsCard({
     try {
       let sample = null;
       if (userId) {
-        const pool = await fetchWeakAndHardWordsForReminder({
-          userId,
-          scopeMode: prefs.scope,
-          maxItems: 10,
-        }).catch(() => null);
+        const pool =
+          prefs.scope === 'today'
+            ? await fetchTodayWordsForReminder({
+                userId,
+                newWordsPerDay: dailySettings?.newWordsPerDay ?? 20,
+                sessionMaxQuestions: dailySettings?.sessionMaxQuestions,
+                maxItems: 100,
+              }).catch(() => null)
+            : await fetchWeakAndHardWordsForReminder({
+                userId,
+                scopeMode: prefs.scope,
+                maxItems: 10,
+              }).catch(() => null);
         if (pool && pool.candidates.length > 0) {
           sample = pool.candidates[Math.floor(Math.random() * pool.candidates.length)];
         }
@@ -194,7 +226,9 @@ export function AndroidLocalNotificationsCard({
             <span>إشعارات Android المحلية (تعمل بدون إنترنت وخادم)</span>
           </div>
           <p className="text-[11px] text-[#64748B] dark:text-slate-300 leading-relaxed">
-            تُحفظ كلماتك الضعيفة والصعبة كمنبّهات مباشرة داخل هاتفك لتصل في وقتها حتى مع قفل الشاشة وإغلاق التطبيق (07:00 صباحاً – 12:00 منتصف الليل بتوقيت الإمارات).
+            {prefs.scope === 'today'
+              ? 'تُجدول جميع كلمات اليوم مهما كان عددها أو مستواها (ضعيفة، صعبة، جيدة، أو جديدة) كمنبّهات مباشرة داخل هاتفك لتصلك طوال اليوم حتى مع قفل الشاشة، باستثناء وقت الحظر (12:00 منتصف الليل – 07:00 صباحاً بتوقيت الإمارات).'
+              : 'تُحفظ كلماتك الضعيفة والصعبة كمنبّهات مباشرة داخل هاتفك لتصل في وقتها حتى مع قفل الشاشة وإغلاق التطبيق (07:00 صباحاً – 12:00 منتصف الليل بتوقيت الإمارات).'}
           </p>
         </div>
 

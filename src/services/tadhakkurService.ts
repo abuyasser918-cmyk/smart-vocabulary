@@ -11,7 +11,33 @@ import { buildImageProxyUrl } from './imageUrlService';
 import type { TadhakkurWordCandidate } from './vocabRepository';
 import type { LearningState } from '../types/vocab';
 
-export type TadhakkurScopeMode = 'active' | 'all';
+export type TadhakkurScopeMode = 'active' | 'all' | 'today';
+
+export function normalizeTadhakkurScope(raw: unknown): TadhakkurScopeMode {
+  if (raw === 'all') return 'all';
+  if (raw === 'today') return 'today';
+  return 'active';
+}
+
+export const TADHAKKUR_ACTIVE_START_HOUR = 7;
+export const TADHAKKUR_ACTIVE_END_HOUR = 24;
+export const TADHAKKUR_TIMEZONE = 'Asia/Dubai';
+
+export function isWithinDubaiActiveWindow(date: Date = new Date()): boolean {
+  try {
+    const formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone: TADHAKKUR_TIMEZONE,
+      hour: '2-digit',
+      hourCycle: 'h23',
+    });
+    const parts = formatter.formatToParts(date);
+    const rawHour = Number(parts.find((p) => p.type === 'hour')?.value ?? '12');
+    const hour = rawHour === 24 ? 0 : rawHour;
+    return hour >= TADHAKKUR_ACTIVE_START_HOUR && hour < TADHAKKUR_ACTIVE_END_HOUR;
+  } catch {
+    return true;
+  }
+}
 
 export interface TadhakkurPrefs {
   enabled: boolean;
@@ -67,7 +93,7 @@ export function getTadhakkurPrefs(userId: string): TadhakkurPrefs {
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_TADHAKKUR_PREFS.enabled,
       intervalMinutes,
-      scope: parsed.scope === 'all' ? 'all' : 'active',
+      scope: normalizeTadhakkurScope(parsed.scope),
       browserNotifications:
         typeof parsed.browserNotifications === 'boolean'
           ? parsed.browserNotifications
@@ -86,7 +112,7 @@ export function saveTadhakkurPrefs(userId: string, next: TadhakkurPrefs): Tadhak
   const normalized: TadhakkurPrefs = {
     enabled: Boolean(next.enabled),
     intervalMinutes: Math.min(180, Math.max(1, Math.round(Number(next.intervalMinutes) || 10))),
-    scope: next.scope === 'all' ? 'all' : 'active',
+    scope: normalizeTadhakkurScope(next.scope),
     browserNotifications: Boolean(next.browserNotifications),
     soundEnabled: Boolean(next.soundEnabled),
   };
@@ -327,7 +353,8 @@ export async function syncTadhakkurCandidatesToPushServer(params: {
   const { userId, scope, candidates, force } = params;
   if (!userId) return { syncedCount: 0, skipped: true };
 
-  const cards = buildReminderPushCards(candidates, 40);
+  const maxCards = scope === 'today' ? 500 : 40;
+  const cards = buildReminderPushCards(candidates, maxCards);
   const digest = `${scope}|${cards
     .map((c) => `${c.meaningId}:${c.title}:${c.body.length}:${c.imagePath}`)
     .join(',')}`;

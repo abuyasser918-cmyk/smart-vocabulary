@@ -6,11 +6,15 @@ import {
 } from '@capacitor/local-notifications';
 import type { TadhakkurWordCandidate } from './vocabRepository';
 
+import type { TadhakkurScopeMode } from './tadhakkurService';
+
 const CHANNEL_SOUND_ID = 'tadhakkur_reminders_v1';
 const CHANNEL_SILENT_ID = 'tadhakkur_reminders_silent_v1';
 const REMINDER_ID_BASE = 4100;
+const REMINDER_ID_RANGE = 450; // Covers 4100..4549 safely below TEST_NOTIFICATION_ID (4999)
 const TEST_NOTIFICATION_ID = 4999;
 const MAX_SCHEDULED_REMINDERS = 48;
+const MAX_TODAY_SCHEDULED_REMINDERS = 400; // Safe under Android's 500 pending alarm limit
 const DUBAI_TIMEZONE = 'Asia/Dubai';
 const ACTIVE_START_HOUR = 7; // 07:00 inclusive
 const ACTIVE_END_HOUR = 24; // 24:00 exclusive (00:00-06:59 quiet window)
@@ -26,6 +30,9 @@ export interface NativeReminderMeta {
   nextFireAt: string | null;
   exactAlarmState: NativePermissionState;
   lastWarning: string | null;
+  scope?: TadhakkurScopeMode;
+  totalCandidates?: number;
+  effectiveIntervalMinutes?: number;
 }
 
 /**
@@ -98,8 +105,8 @@ export async function ensureAndroidChannelsCreated(): Promise<void> {
   try {
     await LocalNotifications.createChannel({
       id: CHANNEL_SOUND_ID,
-      name: 'تذكّر الكلمات الضعيفة',
-      description: 'تنبيهات مجدولة محلياً لمراجعة كلماتك الضعيفة والصعبة.',
+      name: 'تذكّر الكلمات',
+      description: 'تنبيهات مجدولة محلياً لمراجعة كلماتك (ضعيفة، صعبة، جيدة، أو كلمات اليوم).',
       importance: 4, // HIGH - shows heads-up & wakes shade on locked screen
       visibility: 1, // PUBLIC - visible on lock screen
       vibration: true,
@@ -141,25 +148,85 @@ function getDubaiHourMinute(date: Date): { hour: number; minute: number } {
   };
 }
 
+function getRemainingActiveMinutesTodayDubai(nowMs: number): number {
+  const { hour, minute } = getDubaiHourMinute(new Date(nowMs));
+  if (hour >= ACTIVE_START_HOUR && hour < ACTIVE_END_HOUR) {
+    return Math.max(0, ACTIVE_END_HOUR * 60 - (hour * 60 + minute));
+  }
+  // Inside quiet hours (00:00-06:59): full upcoming active window (07:00-24:00 = 1020 min)
+  return (ACTIVE_END_HOUR - ACTIVE_START_HOUR) * 60;
+}
+
+/**
+ * Computes how many alarms and what spacing to use so that in 'today' mode
+ * ALL of today's words get notified within active hours (07:00-23:59 Asia/Dubai),
+ * regardless of count (up to Android's safe alarm limit).
+ */
+function resolveSchedulePlan(params: {
+  nowMs: number;
+  requestedIntervalMinutes: number;
+  candidateCount: number;
+  scope?: TadhakkurScopeMode;
+}): { alarmCount: number; effectiveIntervalMinutes: number; allowSub5Min: boolean } {
+  const baseInterval = Math.min(180, Math.max(5, Math.round(params.requestedIntervalMinutes) || 10));
+  if (params.scope !== 'today' || params.candidateCount <= 0) {
+    return {
+      alarmCount: MAX_SCHEDULED_REMINDERS,
+      effectiveIntervalMinutes: baseInterval,
+      allowSub5Min: false,
+    };
+  }
+
+  const fullDayActiveMin = (ACTIVE_END_HOUR - ACTIVE_START_HOUR) * 60; // 1020 min
+  const remainingTodayMin = getRemainingActiveMinutesTodayDubai(params.nowMs);
+  const windowForFit = remainingTodayMin >= 60 ? remainingTodayMin : fullDayActiveMin;
+
+  // Check if all unique today words fit inside the active window at requested interval
+  const requiredMinAtBase = params.candidateCount * baseInterval;
+  let effectiveIntervalMinutes = baseInterval;
+  let allowSub5Min = false;
+
+  if (requiredMinAtBase > windowForFit) {
+    // Auto-tighten spacing so every single word of today's list still gets reminded today
+    const fitted = Math.floor(windowForFit / params.candidateCount);
+    effectiveIntervalMinutes = Math.max(1, Math.min(baseInterval, fitted));
+    allowSub5Min = effectiveIntervalMinutes < 5;
+  }
+
+  // Schedule enough notifications to cover ALL unique words (and at least one full active day rotation)
+  const slotsInFullDay = Math.ceil(fullDayActiveMin / effectiveIntervalMinutes);
+  const desiredCount = Math.max(
+    MAX_SCHEDULED_REMINDERS,
+    params.candidateCount,
+    Math.min(slotsInFullDay, 120)
+  );
+  const alarmCount = Math.min(MAX_TODAY_SCHEDULED_REMINDERS, desiredCount);
+
+  return { alarmCount, effectiveIntervalMinutes, allowSub5Min };
+}
+
 /**
  * Generates upcoming reminder timestamps respecting the Dubai 07:00-23:59 active window.
  */
 function buildUpcomingScheduleDates(
   nowMs: number,
   intervalMinutes: number,
-  count: number
+  count: number,
+  allowSub5Min = false
 ): Date[] {
-  const safeInterval = Math.min(180, Math.max(5, Math.round(intervalMinutes) || 10));
+  const minInterval = allowSub5Min ? 1 : 5;
+  const safeInterval = Math.min(180, Math.max(minInterval, Math.round(intervalMinutes) || 10));
   const stepMs = safeInterval * 60_000;
   const dates: Date[] = [];
 
-  // Start one full interval ahead (minimum 2 minutes from now to avoid immediate double-fire)
-  let cursorMs = nowMs + Math.max(2 * 60_000, stepMs);
+  // Start one full interval ahead (minimum 1-2 minutes from now to avoid immediate double-fire)
+  const minLeadMs = allowSub5Min ? 60_000 : 2 * 60_000;
+  let cursorMs = nowMs + Math.max(minLeadMs, stepMs);
   // Align cleanly to the next minute boundary
   cursorMs = Math.ceil(cursorMs / 60_000) * 60_000;
 
   // Hard cap iterations so we never loop endlessly
-  const maxSteps = count + 400;
+  const maxSteps = count + 600;
   for (let i = 0; i < maxSteps && dates.length < count; i += 1) {
     const candidateDate = new Date(cursorMs);
     const { hour } = getDubaiHourMinute(candidateDate);
@@ -174,45 +241,69 @@ function buildUpcomingScheduleDates(
   return dates;
 }
 
+const LTR_ISOLATE_START = '\u2066';
+const LTR_ISOLATE_END = '\u2069';
+
+function isolateLtr(text: string): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  return `${LTR_ISOLATE_START}${clean}${LTR_ISOLATE_END}`;
+}
+
+function formatPartOfSpeechLabel(raw: string): string {
+  return raw.replace(/_/g, ' ').trim();
+}
+
+function formatPluralWithArticle(rawPlural: string): string {
+  const clean = rawPlural.trim();
+  if (!clean) return '';
+  return /^die\s+/i.test(clean) ? clean : `die ${clean}`;
+}
+
 function buildCompactTitle(candidate: TadhakkurWordCandidate): string {
   const { word } = candidate.item;
   const fullGerman = `${word.article ? `${word.article} ` : ''}${word.germanWord}`.trim();
-  const translation = candidate.meaning.arabicTranslation.trim();
-  const raw = translation
-    ? `تذكّر: ${fullGerman} — ${translation}`
-    : `تذكّر هذه الكلمة: ${fullGerman}`;
-  return raw.slice(0, 120);
+  return isolateLtr(`${fullGerman} 🇩🇪`).slice(0, 120);
 }
 
 function buildCompactBody(candidate: TadhakkurWordCandidate): string {
   const { word } = candidate.item;
-  const { meaning } = candidate;
+  const translation = candidate.meaning.arabicTranslation.trim();
+  const pos = formatPartOfSpeechLabel(word.partOfSpeech);
   const parts: string[] = [];
-  parts.push(`${candidate.reason} · ${word.partOfSpeech.replace('_', ' ')}`);
-  if (meaning.germanSentence) {
-    parts.push(meaning.germanSentence);
-  }
-  return parts.join(' — ').slice(0, 220);
+  if (translation) parts.push(translation);
+  if (pos) parts.push(pos);
+  return parts.join(' • ').slice(0, 160);
 }
 
 function buildLargeBody(candidate: TadhakkurWordCandidate): string {
   const { word } = candidate.item;
   const { meaning } = candidate;
+  const pos = formatPartOfSpeechLabel(word.partOfSpeech);
   const lines: string[] = [];
-  lines.push(`المعنى: ${meaning.arabicTranslation}`);
-  lines.push(`التصنيف: ${candidate.reason} · ${word.partOfSpeech.replace('_', ' ')}`);
-  if (word.singular || word.plural) {
-    const nounParts: string[] = [];
-    if (word.singular) nounParts.push(`المفرد: ${word.singular}`);
-    if (word.plural) nounParts.push(`الجمع: ${word.plural}`);
-    lines.push(nounParts.join(' | '));
+
+  if (meaning.arabicTranslation?.trim()) {
+    lines.push(`المعنى: ${meaning.arabicTranslation.trim()}`);
   }
-  if (meaning.germanSentence) {
-    lines.push(`مثال: ${meaning.germanSentence}`);
+
+  const classificationParts = [pos, candidate.reason].filter(Boolean);
+  if (classificationParts.length > 0) {
+    lines.push(`التصنيف: ${classificationParts.join(' • ')}`);
   }
-  if (meaning.arabicSentenceTranslation) {
-    lines.push(`الترجمة: ${meaning.arabicSentenceTranslation}`);
+
+  if (word.plural?.trim()) {
+    lines.push(`الجمع: ${isolateLtr(formatPluralWithArticle(word.plural))}`);
   }
+
+  if (meaning.germanSentence?.trim()) {
+    lines.push('مثال:');
+    lines.push(isolateLtr(meaning.germanSentence));
+  }
+
+  if (meaning.arabicSentenceTranslation?.trim()) {
+    lines.push(`الترجمة: ${meaning.arabicSentenceTranslation.trim()}`);
+  }
+
   return lines.join('\n').slice(0, 600);
 }
 
@@ -241,7 +332,7 @@ export async function getNativePendingReminderCount(): Promise<number> {
   try {
     const pending = await LocalNotifications.getPending();
     return pending.notifications.filter(
-      (n) => n.id >= REMINDER_ID_BASE && n.id < REMINDER_ID_BASE + MAX_SCHEDULED_REMINDERS
+      (n) => n.id >= REMINDER_ID_BASE && n.id < REMINDER_ID_BASE + REMINDER_ID_RANGE
     ).length;
   } catch {
     return 0;
@@ -253,7 +344,7 @@ export async function cancelAllNativeTadhakkurReminders(): Promise<void> {
   try {
     const pending = await LocalNotifications.getPending();
     const toCancel = pending.notifications
-      .filter((n) => n.id >= REMINDER_ID_BASE && n.id < REMINDER_ID_BASE + MAX_SCHEDULED_REMINDERS)
+      .filter((n) => n.id >= REMINDER_ID_BASE && n.id < REMINDER_ID_BASE + REMINDER_ID_RANGE)
       .map((n) => ({ id: n.id }));
     if (toCancel.length > 0) {
       await LocalNotifications.cancel({ notifications: toCancel });
@@ -274,11 +365,12 @@ export async function syncNativeLocalReminders(params: {
   intervalMinutes: number;
   soundEnabled: boolean;
   candidates: TadhakkurWordCandidate[];
+  scope?: TadhakkurScopeMode;
   force?: boolean;
 }): Promise<NativeReminderMeta | null> {
   if (!isNativeAndroidApp()) return null;
 
-  const { userId, enabled, intervalMinutes, soundEnabled, candidates, force } = params;
+  const { userId, enabled, intervalMinutes, soundEnabled, candidates, scope, force } = params;
   if (!userId) return null;
 
   const perm = await getNativeNotificationPermissionState();
@@ -292,6 +384,8 @@ export async function syncNativeLocalReminders(params: {
       nextFireAt: null,
       exactAlarmState,
       lastWarning: null,
+      scope,
+      totalCandidates: candidates.length,
     };
     saveMeta(userId, cleared);
     try {
@@ -309,22 +403,26 @@ export async function syncNativeLocalReminders(params: {
       nextFireAt: null,
       exactAlarmState,
       lastWarning: 'يجب السماح بإذن الإشعارات داخل التطبيق أولاً.',
+      scope,
+      totalCandidates: candidates.length,
     };
     saveMeta(userId, meta);
     return meta;
   }
 
+  // Hash ALL candidates (no truncation) so adding/removing any word triggers reschedule
   const candidateIdsDigest = candidates
-    .slice(0, 60)
     .map((c) => `${c.meaning.id}:${c.meaning.arabicTranslation.length}`)
     .join(',');
-  const digest = `${enabled}|${intervalMinutes}|${soundEnabled}|${candidateIdsDigest}`;
+  const digest = `fmt2|${scope ?? 'active'}|${enabled}|${intervalMinutes}|${soundEnabled}|${candidates.length}|${candidateIdsDigest}`;
 
   if (!force) {
     try {
       const prevDigest = window.localStorage.getItem(`${DIGEST_KEY_PREFIX}${userId}`);
       const pendingCount = await getNativePendingReminderCount();
-      if (prevDigest === digest && pendingCount >= 12) {
+      const minExpectedPending =
+        scope === 'today' ? Math.min(MAX_TODAY_SCHEDULED_REMINDERS, Math.max(12, candidates.length)) : 12;
+      if (prevDigest === digest && pendingCount >= minExpectedPending) {
         return getNativeReminderMeta(userId);
       }
     } catch {
@@ -335,10 +433,19 @@ export async function syncNativeLocalReminders(params: {
   await ensureAndroidChannelsCreated();
   await cancelAllNativeTadhakkurReminders();
 
+  const nowMs = Date.now();
+  const plan = resolveSchedulePlan({
+    nowMs,
+    requestedIntervalMinutes: intervalMinutes,
+    candidateCount: candidates.length,
+    scope,
+  });
+
   const fireDates = buildUpcomingScheduleDates(
-    Date.now(),
-    intervalMinutes,
-    MAX_SCHEDULED_REMINDERS
+    nowMs,
+    plan.effectiveIntervalMinutes,
+    plan.alarmCount,
+    plan.allowSub5Min
   );
 
   // Shuffle lightly so repeated app opens don't always show the exact same first word
@@ -358,7 +465,6 @@ export async function syncNativeLocalReminders(params: {
       title: buildCompactTitle(candidate),
       body: buildCompactBody(candidate),
       largeBody: buildLargeBody(candidate),
-      summaryText: 'تذكّر هذه الكلمة',
       channelId,
       autoCancel: true,
       iconColor: '#2563EB',
@@ -380,6 +486,8 @@ export async function syncNativeLocalReminders(params: {
     ? 'تمت الجدولة بنجاح، ولأعلى دقة عند قفل الشاشة يرجى تفعيل «المنبّهات والتذكيرات الدقيقة» من إعدادات الهاتف.'
     : exactAlarmState === 'denied'
     ? 'يفضّل تفعيل إذن «المنبّهات الدقيقة» في إعدادات التطبيق لضمان وصول الإشعار بالثانية.'
+    : scope === 'today' && candidates.length > MAX_TODAY_SCHEDULED_REMINDERS
+    ? `قائمة اليوم تحتوي على ${candidates.length} كلمة، وتمت جدولة أول ${MAX_TODAY_SCHEDULED_REMINDERS} تنبيه في دفعة واحدة بسبب حد نظام Android للمنبّهات. عند فتح التطبيق لاحقاً ستُستكمل بقية الكلمات تلقائياً.`
     : null;
 
   const meta: NativeReminderMeta = {
@@ -388,6 +496,9 @@ export async function syncNativeLocalReminders(params: {
     nextFireAt: fireDates[0] ? fireDates[0].toISOString() : null,
     exactAlarmState,
     lastWarning: warningMsg,
+    scope,
+    totalCandidates: candidates.length,
+    effectiveIntervalMinutes: plan.effectiveIntervalMinutes,
   };
 
   saveMeta(userId, meta);
@@ -441,7 +552,7 @@ export async function sendNativeTestNotification(
           largeBody: candidate
             ? buildLargeBody(candidate)
             : 'مبروك! إشعارات Android المحلية مضبوطة وتعمل حتى عند قفل الشاشة وإغلاق التطبيق.',
-          summaryText: 'اختبار محلي',
+          ...(candidate ? {} : { summaryText: 'تجربة' }),
           channelId,
           autoCancel: true,
           iconColor: '#2563EB',

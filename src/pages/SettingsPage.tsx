@@ -58,6 +58,7 @@ import {
   type TadhakkurScopeMode,
 } from '../services/tadhakkurService';
 import {
+  fetchTodayWordsForReminder,
   fetchWeakAndHardWordsForReminder,
   resetAllStudyProgress,
   saveAppSettings,
@@ -511,12 +512,20 @@ export function SettingsPage({
     setPushActionLoading(true);
     setPushFeedback(null);
     try {
-      const res = await fetchWeakAndHardWordsForReminder({
-        userId: settings.userId,
-        scopeMode: tadhakkurPrefs.scope,
-        maxItems: 100,
-        forceRefresh: true,
-      });
+      const res =
+        tadhakkurPrefs.scope === 'today'
+          ? await fetchTodayWordsForReminder({
+              userId: settings.userId,
+              newWordsPerDay: draft.fsrsConfig.newWordsPerDay,
+              sessionMaxQuestions: draft.fsrsConfig.sessionMaxQuestions,
+              maxItems: 5000,
+            })
+          : await fetchWeakAndHardWordsForReminder({
+              userId: settings.userId,
+              scopeMode: tadhakkurPrefs.scope,
+              maxItems: 100,
+              forceRefresh: true,
+            });
       const synced = await syncTadhakkurCandidatesToPushServer({
         userId: settings.userId,
         scope: tadhakkurPrefs.scope,
@@ -527,7 +536,11 @@ export function SettingsPage({
         type: 'success',
         message:
           synced.syncedCount > 0
-            ? `تمت مزامنة ${synced.syncedCount} كلمة ضعيفة وصعبة مع صورها وتفاصيلها لإشعارات الخلفية.`
+            ? tadhakkurPrefs.scope === 'today'
+              ? `تمت مزامنة ${synced.syncedCount} كلمة من قائمة اليوم مع صورها وتفاصيلها لإشعارات الخلفية.`
+              : `تمت مزامنة ${synced.syncedCount} كلمة ضعيفة وصعبة مع صورها وتفاصيلها لإشعارات الخلفية.`
+            : tadhakkurPrefs.scope === 'today'
+            ? 'لا توجد كلمات في قائمة اليوم حاليًا لمزامنتها.'
             : 'لا توجد كلمات ضعيفة أو صعبة حاليًا في النطاق المحدد لمزامنتها.',
       });
     } catch (err) {
@@ -922,7 +935,7 @@ export function SettingsPage({
               </h2>
             </div>
             <p className="text-xs text-[#64748B] dark:text-slate-400 leading-relaxed">
-              يرسل لك إشعارًا دوريًا بعنوان «تذكّر هذه الكلمة» مع كافة التفاصيل (الأداة، الترجمة، الجمع والمفرد، وجملة المثال) للكلمات الضعيفة والصعبة فقط.
+              يرسل لك إشعارًا دوريًا بعنوان «تذكّر هذه الكلمة» مع كافة التفاصيل (الأداة، الترجمة، الجمع والمفرد، وجملة المثال) للكلمات الضعيفة والصعبة أو لجميع كلمات اليوم مهما كان عددها طوال اليوم ما عدا وقت الحظر (12:00 منتصف الليل – 07:00 صباحًا بتوقيت الإمارات).
             </p>
           </div>
 
@@ -964,13 +977,14 @@ export function SettingsPage({
 
           <div className="space-y-2">
             <div className="text-xs font-semibold text-[#111827] dark:text-slate-200">
-              نطاق الكلمات الضعيفة والصعبة
+              نطاق كلمات التذكير
             </div>
-            <div className="inline-flex items-center gap-1 p-1 bg-[#F4F6F9] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 rounded-lg">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#F4F6F9] dark:bg-slate-950 border border-[#E2E8F0] dark:border-slate-800 rounded-lg">
               {(
                 [
                   { id: 'active', label: 'الأقسام قيد المذاكرة' },
                   { id: 'all', label: 'جميع الأقسام' },
+                  { id: 'today', label: 'كلمات اليوم (الكل)' },
                 ] as Array<{ id: TadhakkurScopeMode; label: string }>
               ).map((opt) => (
                 <button
@@ -987,6 +1001,13 @@ export function SettingsPage({
                 </button>
               ))}
             </div>
+            <p className="text-[11px] text-[#64748B] dark:text-slate-400 leading-relaxed">
+              {tadhakkurPrefs.scope === 'today'
+                ? 'يشمل جميع كلمات اليوم مهما كان عددها وحالتها (ضعيفة، صعبة، جيدة، أو جديدة) طوال اليوم عدا 12:00 منتصف الليل – 07:00 صباحًا.'
+                : tadhakkurPrefs.scope === 'active'
+                ? 'يشمل الكلمات الضعيفة والصعبة فقط من الأقسام قيد المذاكرة.'
+                : 'يشمل الكلمات الضعيفة والصعبة فقط من جميع الأقسام.'}
+            </p>
           </div>
         </div>
 
@@ -1078,7 +1099,14 @@ export function SettingsPage({
         </div>
 
         {/* 4.5.a Native Android Local Notifications (renders ONLY inside Capacitor Android APK) */}
-        <AndroidLocalNotificationsCard userId={settings.userId} prefs={tadhakkurPrefs} />
+        <AndroidLocalNotificationsCard
+          userId={settings.userId}
+          prefs={tadhakkurPrefs}
+          dailySettings={{
+            newWordsPerDay: draft.fsrsConfig.newWordsPerDay,
+            sessionMaxQuestions: draft.fsrsConfig.sessionMaxQuestions,
+          }}
+        />
 
         {/* 4.5.b Background Web Push & Multi-Device Management (up to 4 devices) */}
         <div className="pt-4 border-t border-[#E2E8F0] dark:border-slate-800 space-y-4">

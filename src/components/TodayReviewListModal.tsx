@@ -18,7 +18,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getTargetFsrsLimits } from '../db/schemaMap';
 import { generateMeaningContentApi } from '../services/apiClient';
-import { exportWordsWithVerbsToExcel } from '../services/excelService';
+import { exportWordsWithVerbsToExcelAsync } from '../services/excelService';
 import {
   formatDueStatusArabic,
   getActiveDailyCycle,
@@ -425,10 +425,14 @@ export function TodayReviewListModal({
           : activeTab === 'new'
           ? 'كلمات_جديدة'
           : 'قائمة_اليوم';
-      const { wordCount, verbCount } = exportWordsWithVerbsToExcel(
+      const { wordCount, verbCount, mode } = await exportWordsWithVerbsToExcelAsync(
         hydratedItems,
         `${targetName}_${tabSuffix}`
       );
+      const destNote =
+        mode === 'shared'
+          ? ' وتم فتح نافذة المشاركة/الحفظ (وحُفظت نسخة داخل مجلد Documents/SmartVocabulary).'
+          : ' بنجاح.';
 
       if (verbsFetchFailed) {
         setWarnText(
@@ -444,10 +448,10 @@ export function TodayReviewListModal({
             ? `${verbCount} أفعال مرتبطة`
             : `${verbCount} فعلًا مرتبطًا`;
         setExportSuccessText(
-          `تم تصدير ${wordCount} كلمة و${verbLabel} مع تصريفاتها إلى ملف Excel بنجاح.`
+          `تم تصدير ${wordCount} كلمة و${verbLabel} مع تصريفاتها إلى ملف Excel${destNote}`
         );
       } else {
-        setExportSuccessText(`تم تصدير ${wordCount} كلمة إلى ملف Excel بنجاح.`);
+        setExportSuccessText(`تم تصدير ${wordCount} كلمة إلى ملف Excel${destNote}`);
       }
     } catch {
       setWarnText('تعذر تصدير القائمة إلى Excel. حاول مرة أخرى.');
