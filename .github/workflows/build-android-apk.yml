@@ -28,6 +28,30 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Cache Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Ensure persistent Android debug keystore exists
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "Created new persistent debug.keystore"
+          else
+            echo "Reusing cached debug.keystore"
+          fi
+
       - name: Install dependencies
         run: npm install --legacy-peer-deps
 
@@ -60,7 +84,9 @@ jobs:
           fi
           npx cap sync android
 
-      - name: Configure Android permissions & app icon
+      - name: Configure Android permissions, version & app icon
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           node -e '
             const fs = require("fs");
@@ -117,6 +143,24 @@ jobs:
                 fs.writeFileSync(stylesPath, stylesXml, "utf8");
                 console.log("Added windowOptOutEdgeToEdgeEnforcement to styles.xml (SDK " + compileSdk + ")");
               }
+            }
+            const gradlePath = "android/app/build.gradle";
+            const runNumber = Number(process.env.RUN_NUMBER || 1);
+            if (fs.existsSync(gradlePath) && Number.isInteger(runNumber) && runNumber > 0) {
+              let gradle = fs.readFileSync(gradlePath, "utf8");
+              if (/versionCode\s+\d+/.test(gradle)) {
+                gradle = gradle.replace(/versionCode\s+\d+/, `versionCode ${runNumber}`);
+              } else {
+                console.warn("Could not find versionCode in android/app/build.gradle");
+              }
+              if (/versionName\s+["\x27][^"\x27]+["\x27]/.test(gradle)) {
+                gradle = gradle.replace(
+                  /versionName\s+["\x27][^"\x27]+["\x27]/,
+                  `versionName "1.0.${runNumber}"`
+                );
+              }
+              fs.writeFileSync(gradlePath, gradle, "utf8");
+              console.log(`Updated android/app/build.gradle: versionCode=${runNumber}, versionName=1.0.${runNumber}`);
             }
           '
           if [ -f "public/pwa-512x512.png" ]; then
