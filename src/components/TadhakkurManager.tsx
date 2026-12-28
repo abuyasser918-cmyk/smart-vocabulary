@@ -284,7 +284,7 @@ export function TadhakkurManager({
           force: true,
         }).catch(() => undefined);
       }
-      if (poolRef.current && poolRef.current.scope !== next.scope) {
+      if (!poolRef.current || poolRef.current.scope !== next.scope) {
         dirtyRef.current = true;
         if (userId) {
           void ensurePool(next.scope, true).catch(() => {});

@@ -167,13 +167,13 @@ function resolveSchedulePlan(params: {
   requestedIntervalMinutes: number;
   candidateCount: number;
   scope?: TadhakkurScopeMode;
-}): { alarmCount: number; effectiveIntervalMinutes: number; allowSub5Min: boolean } {
-  const baseInterval = Math.min(180, Math.max(5, Math.round(params.requestedIntervalMinutes) || 10));
+}): { alarmCount: number; effectiveIntervalMinutes: number; allowSub2Min: boolean } {
+  const baseInterval = Math.min(180, Math.max(2, Math.round(params.requestedIntervalMinutes) || 2));
   if (params.scope !== 'today' || params.candidateCount <= 0) {
     return {
-      alarmCount: MAX_SCHEDULED_REMINDERS,
+      alarmCount: baseInterval <= 2 ? Math.max(MAX_SCHEDULED_REMINDERS, 96) : MAX_SCHEDULED_REMINDERS,
       effectiveIntervalMinutes: baseInterval,
-      allowSub5Min: false,
+      allowSub2Min: false,
     };
   }
 
@@ -184,25 +184,25 @@ function resolveSchedulePlan(params: {
   // Check if all unique today words fit inside the active window at requested interval
   const requiredMinAtBase = params.candidateCount * baseInterval;
   let effectiveIntervalMinutes = baseInterval;
-  let allowSub5Min = false;
+  let allowSub2Min = false;
 
   if (requiredMinAtBase > windowForFit) {
     // Auto-tighten spacing so every single word of today's list still gets reminded today
     const fitted = Math.floor(windowForFit / params.candidateCount);
     effectiveIntervalMinutes = Math.max(1, Math.min(baseInterval, fitted));
-    allowSub5Min = effectiveIntervalMinutes < 5;
+    allowSub2Min = effectiveIntervalMinutes < 2;
   }
 
-  // Schedule enough notifications to cover ALL unique words (and at least one full active day rotation)
+  // Schedule enough notifications to cover ALL unique words (and a generous active-day rotation)
   const slotsInFullDay = Math.ceil(fullDayActiveMin / effectiveIntervalMinutes);
   const desiredCount = Math.max(
     MAX_SCHEDULED_REMINDERS,
     params.candidateCount,
-    Math.min(slotsInFullDay, 120)
+    Math.min(slotsInFullDay, baseInterval <= 2 ? 180 : 120)
   );
   const alarmCount = Math.min(MAX_TODAY_SCHEDULED_REMINDERS, desiredCount);
 
-  return { alarmCount, effectiveIntervalMinutes, allowSub5Min };
+  return { alarmCount, effectiveIntervalMinutes, allowSub2Min };
 }
 
 /**
@@ -212,15 +212,15 @@ function buildUpcomingScheduleDates(
   nowMs: number,
   intervalMinutes: number,
   count: number,
-  allowSub5Min = false
+  allowSub2Min = false
 ): Date[] {
-  const minInterval = allowSub5Min ? 1 : 5;
-  const safeInterval = Math.min(180, Math.max(minInterval, Math.round(intervalMinutes) || 10));
+  const minInterval = allowSub2Min ? 1 : 2;
+  const safeInterval = Math.min(180, Math.max(minInterval, Math.round(intervalMinutes) || 2));
   const stepMs = safeInterval * 60_000;
   const dates: Date[] = [];
 
   // Start one full interval ahead (minimum 1-2 minutes from now to avoid immediate double-fire)
-  const minLeadMs = allowSub5Min ? 60_000 : 2 * 60_000;
+  const minLeadMs = allowSub2Min ? 60_000 : 2 * 60_000;
   let cursorMs = nowMs + Math.max(minLeadMs, stepMs);
   // Align cleanly to the next minute boundary
   cursorMs = Math.ceil(cursorMs / 60_000) * 60_000;
@@ -414,7 +414,7 @@ export async function syncNativeLocalReminders(params: {
   const candidateIdsDigest = candidates
     .map((c) => `${c.meaning.id}:${c.meaning.arabicTranslation.length}`)
     .join(',');
-  const digest = `fmt2|${scope ?? 'active'}|${enabled}|${intervalMinutes}|${soundEnabled}|${candidates.length}|${candidateIdsDigest}`;
+  const digest = `fmt4|${scope ?? 'active'}|${enabled}|${intervalMinutes}|${soundEnabled}|${candidates.length}|${candidateIdsDigest}`;
 
   if (!force) {
     try {
@@ -445,7 +445,7 @@ export async function syncNativeLocalReminders(params: {
     nowMs,
     plan.effectiveIntervalMinutes,
     plan.alarmCount,
-    plan.allowSub5Min
+    plan.allowSub2Min
   );
 
   // Shuffle lightly so repeated app opens don't always show the exact same first word
@@ -480,9 +480,32 @@ export async function syncNativeLocalReminders(params: {
     };
   });
 
-  const result = await LocalNotifications.schedule({ notifications });
+  // Schedule in safe batches of 50 so Android OEMs never reject large single-call batches
+  const BATCH_SIZE = 50;
+  let scheduledCount = 0;
+  let hasScheduleWarning = false;
+  let batchError: string | null = null;
+
+  for (let i = 0; i < notifications.length; i += BATCH_SIZE) {
+    const chunk = notifications.slice(i, i + BATCH_SIZE);
+    try {
+      const res = await LocalNotifications.schedule({ notifications: chunk });
+      scheduledCount += chunk.length;
+      if (res.warning) {
+        hasScheduleWarning = true;
+      }
+    } catch (err) {
+      batchError = err instanceof Error ? err.message : 'توقف النظام عند جدولة دفعة إضافية.';
+      break;
+    }
+  }
+
   const nowIso = new Date().toISOString();
-  const warningMsg = result.warning
+  const warningMsg = batchError && scheduledCount === 0
+    ? `تعذر جدولة الإشعارات المحلية: ${batchError}`
+    : batchError
+    ? `تمت جدولة ${scheduledCount} من أصل ${notifications.length} تنبيه (حد النظام). عند فتح التطبيق لاحقاً ستُستكمل البقية تلقائياً.`
+    : hasScheduleWarning
     ? 'تمت الجدولة بنجاح، ولأعلى دقة عند قفل الشاشة يرجى تفعيل «المنبّهات والتذكيرات الدقيقة» من إعدادات الهاتف.'
     : exactAlarmState === 'denied'
     ? 'يفضّل تفعيل إذن «المنبّهات الدقيقة» في إعدادات التطبيق لضمان وصول الإشعار بالثانية.'
@@ -491,7 +514,7 @@ export async function syncNativeLocalReminders(params: {
     : null;
 
   const meta: NativeReminderMeta = {
-    scheduledCount: notifications.length,
+    scheduledCount,
     lastScheduledAt: nowIso,
     nextFireAt: fireDates[0] ? fireDates[0].toISOString() : null,
     exactAlarmState,

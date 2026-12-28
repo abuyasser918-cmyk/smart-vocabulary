@@ -6,7 +6,7 @@ export const MAX_REMINDER_CARDS = 500;
 export const PUSH_TIMEZONE = 'Asia/Dubai';
 export const PUSH_ACTIVE_START_HOUR = 7; // 07:00 inclusive
 export const PUSH_ACTIVE_END_HOUR = 24; // 24:00 exclusive (last 10-min slot at 23:50)
-export const VALID_INTERVAL_MINUTES = [5, 10, 15, 30, 60] as const;
+export const VALID_INTERVAL_MINUTES = [2, 5, 10] as const;
 
 export type DevicePlatform = 'ios' | 'android' | 'mac' | 'other';
 
@@ -135,12 +135,12 @@ export function normalizeIntervalMinutes(raw: unknown): number {
   ) {
     return Math.round(num);
   }
-  return 10;
+  return 2;
 }
 
 export function getDubaiScheduleInfo(
   now: Date = new Date(),
-  intervalMinutesRaw: number = 10
+  intervalMinutesRaw: number = 2
 ): DubaiScheduleInfo {
   const intervalMinutes = normalizeIntervalMinutes(intervalMinutesRaw);
 
@@ -406,7 +406,7 @@ function keyReminderQueue(uid: string): string {
 function defaultSettings(nowIso = new Date().toISOString()): PushScheduleConfig {
   return {
     enabled: true,
-    intervalMinutes: 10,
+    intervalMinutes: 2,
     scope: 'active',
     soundEnabled: true,
     timezone: PUSH_TIMEZONE,
@@ -1173,7 +1173,7 @@ export function createPushService(deps: {
       });
 
       const nowIso = now.toISOString();
-      const ttlSeconds = Math.max(1800, Math.min(7200, settings.intervalMinutes * 60));
+      const ttlSeconds = Math.max(300, Math.min(7200, settings.intervalMinutes * 60));
       const outcome = await dispatchPayloadToDevices({
         redis,
         transport,

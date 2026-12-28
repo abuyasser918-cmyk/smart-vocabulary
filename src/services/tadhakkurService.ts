@@ -45,17 +45,26 @@ export interface TadhakkurPrefs {
   scope: TadhakkurScopeMode;
   browserNotifications: boolean;
   soundEnabled: boolean;
+  updatedAtMs?: number;
 }
 
-export const TADHAKKUR_INTERVAL_OPTIONS = [5, 10, 15, 30, 60] as const;
+export const TADHAKKUR_INTERVAL_OPTIONS = [2, 5, 10] as const;
 
 export const DEFAULT_TADHAKKUR_PREFS: TadhakkurPrefs = {
   enabled: true,
-  intervalMinutes: 10,
+  intervalMinutes: 2,
   scope: 'active',
   browserNotifications: true,
   soundEnabled: true,
 };
+
+function normalizeTadhakkurInterval(raw: unknown): number {
+  const num = Math.round(Number(raw));
+  if ((TADHAKKUR_INTERVAL_OPTIONS as readonly number[]).includes(num)) {
+    return num;
+  }
+  return DEFAULT_TADHAKKUR_PREFS.intervalMinutes;
+}
 
 export const TADHAKKUR_PREFS_EVENT = 'tadhakkur:prefs-changed';
 export const TADHAKKUR_TRIGGER_NOW_EVENT = 'tadhakkur:trigger-now';
@@ -78,6 +87,15 @@ function historyKey(userId: string): string {
   return `tadhakkur_recent_ids_${userId || 'anon'}`;
 }
 
+export function hasSavedTadhakkurPrefs(userId: string): boolean {
+  if (typeof window === 'undefined' || !userId) return false;
+  try {
+    return window.localStorage.getItem(prefsKey(userId)) !== null;
+  } catch {
+    return false;
+  }
+}
+
 export function getTadhakkurPrefs(userId: string): TadhakkurPrefs {
   if (typeof window === 'undefined' || !userId) {
     return { ...DEFAULT_TADHAKKUR_PREFS };
@@ -86,10 +104,8 @@ export function getTadhakkurPrefs(userId: string): TadhakkurPrefs {
     const raw = window.localStorage.getItem(prefsKey(userId));
     if (!raw) return { ...DEFAULT_TADHAKKUR_PREFS };
     const parsed = JSON.parse(raw) as Partial<TadhakkurPrefs>;
-    const rawInterval = Number(parsed.intervalMinutes);
-    const intervalMinutes = Number.isFinite(rawInterval) && rawInterval >= 1 && rawInterval <= 180
-      ? Math.round(rawInterval)
-      : DEFAULT_TADHAKKUR_PREFS.intervalMinutes;
+    const intervalMinutes = normalizeTadhakkurInterval(parsed.intervalMinutes);
+    const rawUpdated = Number(parsed.updatedAtMs);
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : DEFAULT_TADHAKKUR_PREFS.enabled,
       intervalMinutes,
@@ -102,6 +118,7 @@ export function getTadhakkurPrefs(userId: string): TadhakkurPrefs {
         typeof parsed.soundEnabled === 'boolean'
           ? parsed.soundEnabled
           : DEFAULT_TADHAKKUR_PREFS.soundEnabled,
+      ...(Number.isFinite(rawUpdated) && rawUpdated > 0 ? { updatedAtMs: rawUpdated } : {}),
     };
   } catch {
     return { ...DEFAULT_TADHAKKUR_PREFS };
@@ -111,10 +128,14 @@ export function getTadhakkurPrefs(userId: string): TadhakkurPrefs {
 export function saveTadhakkurPrefs(userId: string, next: TadhakkurPrefs): TadhakkurPrefs {
   const normalized: TadhakkurPrefs = {
     enabled: Boolean(next.enabled),
-    intervalMinutes: Math.min(180, Math.max(1, Math.round(Number(next.intervalMinutes) || 10))),
+    intervalMinutes: normalizeTadhakkurInterval(next.intervalMinutes),
     scope: normalizeTadhakkurScope(next.scope),
     browserNotifications: Boolean(next.browserNotifications),
     soundEnabled: Boolean(next.soundEnabled),
+    updatedAtMs:
+      typeof next.updatedAtMs === 'number' && Number.isFinite(next.updatedAtMs) && next.updatedAtMs > 0
+        ? next.updatedAtMs
+        : Date.now(),
   };
 
   if (typeof window !== 'undefined' && userId) {

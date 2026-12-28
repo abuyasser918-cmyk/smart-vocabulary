@@ -259,6 +259,25 @@ export function AndroidLocalNotificationsCard({
           المنبّهات القادمة: <strong className="font-mono-num text-[#111827] dark:text-slate-100">{pendingCount}</strong>
         </span>
 
+        {meta?.scope ? (
+          <span className="text-[#64748B] dark:text-slate-300">
+            النطاق المجدول:{' '}
+            <strong className="text-[#111827] dark:text-slate-100">
+              {meta.scope === 'today'
+                ? 'كلمات اليوم (الكل)'
+                : meta.scope === 'all'
+                ? 'جميع الأقسام'
+                : 'الأقسام قيد المذاكرة'}
+            </strong>
+            {typeof meta.totalCandidates === 'number' ? (
+              <>
+                {' '}
+                (<span className="font-mono-num">{meta.totalCandidates}</span> كلمة)
+              </>
+            ) : null}
+          </span>
+        ) : null}
+
         {nextFireLabel ? (
           <span className="text-[#64748B] dark:text-slate-300">
             الإشعار القادم: <strong className="font-mono-num text-[#2563EB] dark:text-blue-400">{nextFireLabel}</strong>

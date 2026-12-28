@@ -1100,85 +1100,194 @@ export async function fetchTodayWordsForReminder(params: {
   activeTargetsCount: number;
   totalWeakOrHardInAllSections: number;
 }> {
-  const plan = await fetchGlobalDailySessionPlan({
-    userId: params.userId,
-    newWordsPerDay: params.newWordsPerDay,
-    sessionMaxQuestions: params.sessionMaxQuestions,
-    hydrateScope: 'daily',
-    withConjugations: false,
-    maxItems: params.maxItems ?? 5000,
-  });
+  const maxItems = params.maxItems ?? 5000;
 
-  const candidates: TadhakkurWordCandidate[] = [];
+  // Fetch all three sources in parallel so NO word from today's list is missed:
+  // 1) 'daily' queue (remaining new words + overdue + due_now + same_day)
+  // 2) 'due' queue ('scheduled_only' — ALL due/overdue/same_day with NO sessionMaxQuestions cap)
+  // 3) Today's daily_quotas (words ALREADY learned or reviewed today — e.g. rated Good/Strong!)
+  const [dailyRes, dueRes, quotaRes] = await Promise.allSettled([
+    fetchGlobalDailySessionPlan({
+      userId: params.userId,
+      newWordsPerDay: params.newWordsPerDay,
+      sessionMaxQuestions: params.sessionMaxQuestions,
+      hydrateScope: 'daily',
+      withConjugations: false,
+      maxItems,
+    }),
+    fetchGlobalDailySessionPlan({
+      userId: params.userId,
+      newWordsPerDay: params.newWordsPerDay,
+      sessionMaxQuestions: params.sessionMaxQuestions,
+      hydrateScope: 'due',
+      withConjugations: false,
+      maxItems,
+    }),
+    fetchDailyQuotaState(params.userId),
+  ]);
+
+  const dailyPlan = dailyRes.status === 'fulfilled' ? dailyRes.value : null;
+  const duePlan = dueRes.status === 'fulfilled' ? dueRes.value : null;
+  if (!dailyPlan && !duePlan && quotaRes.status === 'rejected') {
+    throw dailyRes.status === 'rejected'
+      ? dailyRes.reason
+      : new Error('تعذر تحميل قائمة كلمات اليوم.');
+  }
+
+  const combinedItems: WordWithDetails[] = [
+    ...(dailyPlan?.dailyItems ?? []),
+    ...(duePlan?.scheduledOnlyItems ?? []),
+  ];
+
   const seenMeaningIds = new Set<string>();
+  const candidates: TadhakkurWordCandidate[] = [];
 
-  for (const item of plan.dailyItems) {
+  const pushEntry = (item: WordWithDetails, meaning: Meaning, learningState?: LearningState) => {
+    if (!meaning || seenMeaningIds.has(meaning.id)) return;
+    seenMeaningIds.add(meaning.id);
+
+    const difficulty = Number(learningState?.fsrsData?.difficulty ?? 0);
+    const lapseCount = Number(learningState?.lapseCount ?? 0);
+    const isRelearning = Number(learningState?.fsrsData?.state ?? 0) === 3;
+    const isWeak = (learningState?.status ?? meaning.learningStatus) === 'ضعيفة';
+    const isHard =
+      Boolean(learningState && learningState.reviewCount > 0) &&
+      (difficulty >= 6.5 || lapseCount > 0 || isRelearning);
+
+    const reason: TadhakkurReason =
+      isWeak && isHard
+        ? 'ضعيفة وصعبة'
+        : isWeak
+        ? 'ضعيفة'
+        : isHard
+        ? 'صعبة'
+        : !learningState || learningState.reviewCount <= 0
+        ? 'كلمة جديدة'
+        : 'مراجعة اليوم';
+
+    const singleMeaningItem: WordWithDetails = {
+      ...item,
+      meanings: [meaning],
+    };
+
+    const safeState: LearningState = learningState ?? {
+      id: meaning.id,
+      userId: params.userId,
+      wordId: item.word.id,
+      meaningId: meaning.id,
+      status: meaning.learningStatus,
+      nextReviewAt: new Date().toISOString(),
+      fsrsData: {
+        due: new Date().toISOString(),
+        stability: 0,
+        difficulty: 0,
+        elapsed_days: 0,
+        scheduled_days: 0,
+        learning_steps: 0,
+        reps: 0,
+        lapses: 0,
+        state: 0,
+      },
+      reviewCount: 0,
+      lapseCount: 0,
+    };
+
+    candidates.push({
+      item: singleMeaningItem,
+      meaning,
+      learningState: safeState,
+      reason,
+      difficulty,
+      lapseCount,
+      sources: [],
+    });
+  };
+
+  for (const item of combinedItems) {
     for (const meaning of item.meanings) {
-      if (!meaning || seenMeaningIds.has(meaning.id)) continue;
-      seenMeaningIds.add(meaning.id);
+      pushEntry(item, meaning, item.learningStates[meaning.id]);
+    }
+  }
 
-      const learningState = item.learningStates[meaning.id];
-      const difficulty = Number(learningState?.fsrsData?.difficulty ?? 0);
-      const lapseCount = Number(learningState?.lapseCount ?? 0);
-      const isRelearning = Number(learningState?.fsrsData?.state ?? 0) === 3;
-      const isWeak = (learningState?.status ?? meaning.learningStatus) === 'ضعيفة';
-      const isHard =
-        Boolean(learningState && learningState.reviewCount > 0) &&
-        (difficulty >= 6.5 || lapseCount > 0 || isRelearning);
+  // Hydrate any words already studied/reviewed today (pushed to 'future' by FSRS after rating Good/Easy)
+  if (quotaRes.status === 'fulfilled') {
+    const quotaIds = Array.from(
+      new Set([
+        ...Array.from(quotaRes.value.newMeaningIds),
+        ...Array.from(quotaRes.value.reviewedMeaningIds),
+      ])
+    ).filter((id) => Boolean(id) && !seenMeaningIds.has(id));
 
-      const reason: TadhakkurReason =
-        isWeak && isHard
-          ? 'ضعيفة وصعبة'
-          : isWeak
-          ? 'ضعيفة'
-          : isHard
-          ? 'صعبة'
-          : !learningState || learningState.reviewCount <= 0
-          ? 'كلمة جديدة'
-          : 'مراجعة اليوم';
+    if (quotaIds.length > 0) {
+      const CHUNK = 100;
+      const fetchedMeanings: Meaning[] = [];
+      for (let i = 0; i < quotaIds.length; i += CHUNK) {
+        const chunk = quotaIds.slice(i, i + CHUNK);
+        const { data: mRows } = await supabase
+          .from('meanings')
+          .select('*')
+          .eq('user_id', params.userId)
+          .in('id', chunk);
+        for (const row of (mRows ?? []) as Array<Record<string, unknown>>) {
+          fetchedMeanings.push(fromDbMeaning(row));
+        }
+      }
 
-      const singleMeaningItem: WordWithDetails = {
-        ...item,
-        meanings: [meaning],
-      };
+      if (fetchedMeanings.length > 0) {
+        const wordIds = Array.from(new Set(fetchedMeanings.map((m) => m.wordId)));
+        const meaningIds = fetchedMeanings.map((m) => m.id);
+        const wordsById = new Map<string, Word>();
+        const statesByMeaningId = new Map<string, LearningState>();
 
-      const safeState: LearningState = learningState ?? {
-        id: meaning.id,
-        userId: params.userId,
-        wordId: item.word.id,
-        meaningId: meaning.id,
-        status: meaning.learningStatus,
-        nextReviewAt: new Date().toISOString(),
-        fsrsData: {
-          due: new Date().toISOString(),
-          stability: 0,
-          difficulty: 0,
-          elapsed_days: 0,
-          scheduled_days: 0,
-          learning_steps: 0,
-          reps: 0,
-          lapses: 0,
-          state: 0,
-        },
-        reviewCount: 0,
-        lapseCount: 0,
-      };
+        for (let i = 0; i < wordIds.length; i += CHUNK) {
+          const chunk = wordIds.slice(i, i + CHUNK);
+          const { data: wRows } = await supabase
+            .from('words')
+            .select('*')
+            .eq('user_id', params.userId)
+            .in('id', chunk);
+          for (const row of (wRows ?? []) as Array<Record<string, unknown>>) {
+            const parsed = fromDbWord(row);
+            wordsById.set(parsed.id, parsed);
+          }
+        }
 
-      candidates.push({
-        item: singleMeaningItem,
-        meaning,
-        learningState: safeState,
-        reason,
-        difficulty,
-        lapseCount,
-        sources: [],
-      });
+        for (let i = 0; i < meaningIds.length; i += CHUNK) {
+          const chunk = meaningIds.slice(i, i + CHUNK);
+          const { data: lsRows } = await supabase
+            .from('learning_states')
+            .select('*')
+            .eq('user_id', params.userId)
+            .in('meaning_id', chunk);
+          for (const row of (lsRows ?? []) as Array<Record<string, unknown>>) {
+            const parsed = fromDbLearningState(row);
+            statesByMeaningId.set(parsed.meaningId, parsed);
+          }
+        }
+
+        for (const meaning of fetchedMeanings) {
+          const word = wordsById.get(meaning.wordId);
+          if (!word) continue;
+          const ls = statesByMeaningId.get(meaning.id);
+          const item: WordWithDetails = {
+            word,
+            meanings: [meaning],
+            learningStates: ls ? { [meaning.id]: ls } : {},
+            conjugations: {},
+            overallStatus: ls?.status ?? meaning.learningStatus,
+          };
+          pushEntry(item, meaning, ls);
+        }
+      }
     }
   }
 
   return {
     candidates,
-    activeTargetsCount: plan.activeStudySummary.activeTargets.length,
+    activeTargetsCount:
+      dailyPlan?.activeStudySummary.activeTargets.length ??
+      duePlan?.activeStudySummary.activeTargets.length ??
+      0,
     totalWeakOrHardInAllSections: candidates.length,
   };
 }

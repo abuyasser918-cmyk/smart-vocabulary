@@ -46,6 +46,7 @@ import {
   getBrowserNotificationPermission,
   getPWANotificationDiagnostics,
   getTadhakkurPrefs,
+  hasSavedTadhakkurPrefs,
   requestBrowserNotificationPermission,
   saveTadhakkurPrefs,
   subscribeCurrentDeviceToWebPush,
@@ -186,23 +187,52 @@ export function SettingsPage({
       setPushStatus(status);
       if (status.ready && status.accountStatus?.config) {
         const remoteCfg = status.accountStatus.config;
+        const hasLocal = hasSavedTadhakkurPrefs(settings.userId);
         const local = getTadhakkurPrefs(settings.userId);
+        const remoteUpdatedMs = Date.parse(remoteCfg.updatedAt || '');
+        const localUpdatedMs = Number(local.updatedAtMs ?? 0);
         const remoteSound =
           typeof remoteCfg.soundEnabled === 'boolean' ? remoteCfg.soundEnabled : local.soundEnabled;
-        if (
+        const differs =
           local.enabled !== remoteCfg.enabled ||
           local.intervalMinutes !== remoteCfg.intervalMinutes ||
           local.scope !== remoteCfg.scope ||
-          local.soundEnabled !== remoteSound
-        ) {
-          const synced = saveTadhakkurPrefs(settings.userId, {
-            ...local,
-            enabled: remoteCfg.enabled,
-            intervalMinutes: remoteCfg.intervalMinutes,
-            scope: remoteCfg.scope,
-            soundEnabled: remoteSound,
-          });
-          setTadhakkurPrefs(synced);
+          local.soundEnabled !== remoteSound;
+
+        if (differs) {
+          const remoteIsStrictlyNewer =
+            Number.isFinite(remoteUpdatedMs) &&
+            localUpdatedMs > 0 &&
+            remoteUpdatedMs > localUpdatedMs;
+          if (!hasLocal || remoteIsStrictlyNewer) {
+            const synced = saveTadhakkurPrefs(settings.userId, {
+              ...local,
+              enabled: remoteCfg.enabled,
+              intervalMinutes: remoteCfg.intervalMinutes,
+              scope: remoteCfg.scope,
+              soundEnabled: remoteSound,
+              updatedAtMs: Number.isFinite(remoteUpdatedMs) ? remoteUpdatedMs : Date.now(),
+            });
+            setTadhakkurPrefs(synced);
+          } else {
+            // Preserve the user's local choice (e.g. 'today') and push it up to the server
+            void updatePushScheduleConfigApi({
+              enabled: local.enabled,
+              intervalMinutes: local.intervalMinutes,
+              scope: local.scope,
+              soundEnabled: local.soundEnabled,
+            })
+              .then((res) => {
+                setPushStatus((prev) =>
+                  prev && prev.accountStatus
+                    ? { ...prev, accountStatus: { ...prev.accountStatus, config: res.config } }
+                    : prev
+                );
+              })
+              .catch(() => {
+                // Non-fatal background sync
+              });
+          }
         }
       }
     } catch {
@@ -361,7 +391,11 @@ export function SettingsPage({
   };
 
   const updateTadhakkur = (patch: Partial<TadhakkurPrefs>) => {
-    const saved = saveTadhakkurPrefs(draft.userId, { ...tadhakkurPrefs, ...patch });
+    const saved = saveTadhakkurPrefs(draft.userId, {
+      ...tadhakkurPrefs,
+      ...patch,
+      updatedAtMs: Date.now(),
+    });
     setTadhakkurPrefs(saved);
 
     const scheduleChanged =
@@ -369,7 +403,7 @@ export function SettingsPage({
       patch.intervalMinutes !== undefined ||
       patch.scope !== undefined ||
       patch.soundEnabled !== undefined;
-    if (scheduleChanged && pushStatus?.ready) {
+    if (scheduleChanged) {
       void updatePushScheduleConfigApi({
         enabled: saved.enabled,
         intervalMinutes: saved.intervalMinutes,
@@ -384,7 +418,7 @@ export function SettingsPage({
           );
         })
         .catch(() => {
-          // Non-fatal background sync
+          // Non-fatal background sync (local prefs remain authoritative)
         });
     }
   };
@@ -969,7 +1003,7 @@ export function SettingsPage({
                       : 'border-[#E2E8F0] dark:border-slate-700 text-[#64748B] dark:text-slate-300 hover:border-[#2563EB]'
                   }`}
                 >
-                  كل {mins} د{mins === 10 ? ' (الافتراضي)' : ''}
+                  {mins === 2 ? 'كل دقيقتين (الافتراضي)' : `كل ${mins} د`}
                 </button>
               ))}
             </div>
