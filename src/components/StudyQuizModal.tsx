@@ -225,6 +225,15 @@ function formatCountdownMmSs(msRemaining: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function shuffleArray<T>(list: readonly T[]): T[] {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
 const MODE_ICONS: Record<QuizModeId, typeof Sparkles> = {
   integrated: ClipboardCheck,
   flashcards: Layers,
@@ -365,6 +374,9 @@ export function StudyQuizModal({
   const loadItemsRef = useRef(loadItems);
   loadItemsRef.current = loadItems;
   const loadRequestIdRef = useRef(0);
+  const sessionGenRef = useRef(0);
+  const questionsRef = useRef<QuizQuestion[]>([]);
+  questionsRef.current = questions;
   const sessionWordByIdRef = useRef<Map<string, Word>>(new Map());
   const sessionFolderIdsByWordRef = useRef<Map<string, string[]>>(new Map());
   const sessionMeaningsByWordRef = useRef<Map<string, Meaning[]>>(new Map());
@@ -679,6 +691,7 @@ export function StudyQuizModal({
 
   const startSessionWithMode = useCallback(
     async (mode: QuizModeId, overrideItems?: WordWithDetails[], overrideScope?: QuizScopeOption) => {
+      sessionGenRef.current += 1;
       const sourceItems = overrideItems ?? items;
       const activeScope = overrideScope ?? scope;
       const maxQuestions = getTargetFsrsLimits(
@@ -739,7 +752,7 @@ export function StudyQuizModal({
           return !getDailyCycleProgress(u.learningState, reqModes, todayKey).allCompletedToday;
         });
         const targetUnits = pendingUnits.length > 0 ? pendingUnits : allUnitsList;
-        const orderedTargets = preserveOrder ? targetUnits : [...targetUnits].sort(() => Math.random() - 0.5);
+        const orderedTargets = preserveOrder ? targetUnits : shuffleArray(targetUnits);
 
         setSkipBanner(null);
         setLoadError(null);
@@ -885,6 +898,7 @@ export function StudyQuizModal({
     if (!open) {
       flushTadhakkurPoolSync();
       loadRequestIdRef.current += 1;
+      sessionGenRef.current += 1;
       sessionFolderIdsByWordRef.current.clear();
       sessionMeaningsByWordRef.current.clear();
       latestStateByMeaningRef.current.clear();
@@ -956,13 +970,14 @@ export function StudyQuizModal({
       });
       if (res.warning) setSpeechWarn(res.warning);
     }
-    setTimeout(() => {
+    const focusTimer = window.setTimeout(() => {
       if (currentQuestion.kind === 'sentence_writing') {
         sentenceTextareaRef.current?.focus();
       } else {
         inputRef.current?.focus();
       }
     }, 60);
+    return () => window.clearTimeout(focusTimer);
   }, [open, phase, currentQuestion, settings.speechLanguage, settings.voiceName, settings.speechRate]);
 
   // Silently prefetch an AI verb conjugation quiz for the active word's sentence in the background
@@ -978,13 +993,16 @@ export function StudyQuizModal({
     (retryItem: PendingRetryItem) => {
       stopSpeech();
       setPendingRetries((prev) => prev.filter((r) => r.id !== retryItem.id));
-      const nextIndex = questions.length;
-      setQuestions((prev) => [...prev, retryItem.question]);
+      const prevQuestions = questionsRef.current;
+      const nextIndex = prevQuestions.length;
+      const nextQuestions = [...prevQuestions, retryItem.question];
+      questionsRef.current = nextQuestions;
+      setQuestions(nextQuestions);
       setCurrentIdx(nextIndex);
       setWaitingRetry(false);
       resetQuestionUiState();
     },
-    [questions.length, resetQuestionUiState]
+    [resetQuestionUiState]
   );
 
   useEffect(() => {
@@ -1007,6 +1025,7 @@ export function StudyQuizModal({
   }, [open, phase, waitingRetry, pendingRetries, nowMs, launchRetryItemNow]);
 
   const handleBackToSetupRefreshed = async () => {
+    sessionGenRef.current += 1;
     stopSpeech();
     flushTadhakkurPoolSync();
     setPendingRetries([]);
@@ -1608,8 +1627,10 @@ export function StudyQuizModal({
     }
 
     if (cached?.status === 'loading' && cached.promise) {
+      const genAtStart = sessionGenRef.current;
       setCheckingVerbChallenge(true);
       const resolved = await cached.promise;
+      if (sessionGenRef.current !== genAtStart) return;
       setCheckingVerbChallenge(false);
       if (resolved?.hasVerb) {
         rememberVerbPrompt(resolved);
@@ -1631,6 +1652,7 @@ export function StudyQuizModal({
 
   const handleOpenAiVerbQuizNow = async (question: QuizQuestion) => {
     if (checkingVerbChallenge) return;
+    const genAtStart = sessionGenRef.current;
     setCheckingVerbChallenge(true);
     setLoadError(null);
     try {
@@ -1652,6 +1674,7 @@ export function StudyQuizModal({
         variationSeed: target.variationSeed,
         model: settings.aiModel,
       });
+      if (sessionGenRef.current !== genAtStart) return;
       if (!res?.hasVerb) {
         setLoadError('لم يتم العثور على فعل مناسب في جملة هذه الكلمة لتوليد سؤال تصريف.');
         return;
@@ -1667,18 +1690,22 @@ export function StudyQuizModal({
         error: null,
       });
     } catch (err) {
+      if (sessionGenRef.current !== genAtStart) return;
       setLoadError(
         err instanceof Error
           ? err.message
           : 'تعذر توليد سؤال تصريف الفعل حاليًا. يرجى إعادة المحاولة.'
       );
     } finally {
-      setCheckingVerbChallenge(false);
+      if (sessionGenRef.current === genAtStart) {
+        setCheckingVerbChallenge(false);
+      }
     }
   };
 
   const handleRequestAnotherVerbQuiz = async () => {
     if (!activeVerbChallenge || activeVerbChallenge.loadingNext) return;
+    const genAtStart = sessionGenRef.current;
     const current = activeVerbChallenge;
     setActiveVerbChallenge((prev) =>
       prev ? { ...prev, loadingNext: true, error: null } : prev
@@ -1702,6 +1729,7 @@ export function StudyQuizModal({
         variationSeed: target.variationSeed,
         model: settings.aiModel,
       });
+      if (sessionGenRef.current !== genAtStart) return;
       if (!res?.hasVerb) {
         setActiveVerbChallenge((prev) =>
           prev
@@ -1719,6 +1747,7 @@ export function StudyQuizModal({
         prev ? { ...prev, quiz: res, loadingNext: false, error: null } : prev
       );
     } catch (err) {
+      if (sessionGenRef.current !== genAtStart) return;
       setActiveVerbChallenge((prev) =>
         prev
           ? {
@@ -2039,6 +2068,7 @@ export function StudyQuizModal({
           false,
           pairReqModes
         );
+        setHasSavedAnyOutcome(true);
         syncUpdatedLearningState(pair.meaningId, outcome.updatedState);
         if (targetMeaningId && pair.meaningId === targetMeaningId) {
           targetOutcome = outcome;
@@ -2087,9 +2117,9 @@ export function StudyQuizModal({
                 currentQuestion.pairs.find((p) => p.id !== retryPairs[0].id) ?? currentQuestion.pairs[0],
               ]
             : retryPairs;
-        const shuffledArabic = [...pairsForRetry]
-          .map((p) => ({ pairId: p.id, text: p.arabicText }))
-          .sort(() => Math.random() - 0.5);
+        const shuffledArabic = shuffleArray(
+          pairsForRetry.map((p) => ({ pairId: p.id, text: p.arabicText }))
+        );
         const retryQuestion: QuizQuestion = {
           ...currentQuestion,
           id: `${currentQuestion.id}_retry_${Date.now().toString(36)}`,
@@ -5008,7 +5038,7 @@ export function StudyQuizModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 pt-3.5 safe-modal-footer border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
           {phase === 'setup' ? (
             <>
               <span className="text-xs text-slate-500 dark:text-slate-400">

@@ -1141,7 +1141,7 @@ export function buildQuizSession(params: {
 
   if (params.mode === 'matching') {
     return buildMatchingQuestions(
-      orderedUnits.slice(0, Math.max(cap * 2, 10)),
+      orderedUnits.slice(0, Math.max(cap * 5, 10)),
       preserveOrder
     ).slice(0, cap);
   }
@@ -1187,17 +1187,20 @@ export function buildQuizSession(params: {
 
   for (let i = 0; i < orderedUnits.length && questions.length < cap; i += 1) {
     const unit = orderedUnits[i];
-    const eligibleForUnit = singleModes.filter(
-      (m) => buildQuestionForSingleMode(m, unit, units, style, i) !== null
-    );
+    const eligibleForUnit = singleModes.filter((m) => isUnitEligibleForMode(unit, m));
     if (eligibleForUnit.length === 0) continue;
 
-    // Prefer richer/specific modes before falling back to generic ones when rotating
-    const chosenMode = eligibleForUnit[modeCursor % eligibleForUnit.length];
-    modeCursor += 1;
-
-    const q = buildQuestionForSingleMode(chosenMode, unit, units, style, i);
-    if (q) questions.push(q);
+    // Try eligible modes starting at cursor using full distractor pool
+    let built: QuizQuestion | null = null;
+    for (let offset = 0; offset < eligibleForUnit.length; offset += 1) {
+      const candidateMode = eligibleForUnit[(modeCursor + offset) % eligibleForUnit.length];
+      built = buildQuestionForSingleMode(candidateMode, unit, distractorUnits, style, i);
+      if (built) {
+        modeCursor += offset + 1;
+        break;
+      }
+    }
+    if (built) questions.push(built);
   }
 
   // Insert one matching round in the middle if at least 3 distinct words exist

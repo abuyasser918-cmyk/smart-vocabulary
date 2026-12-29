@@ -1373,7 +1373,7 @@ export function TodayVerbsStudyModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 sm:px-5 py-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-4 sm:px-5 pt-3 safe-modal-footer border-t border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 flex flex-wrap items-center justify-between gap-2">
           {phase === 'learn' && verbs.length > 0 ? (
             <>
               <div className="flex items-center gap-2">

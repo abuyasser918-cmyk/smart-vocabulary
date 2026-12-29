@@ -92,6 +92,16 @@ export async function requireAuthorizedUser(
   try {
     const user = await verifySupabaseAccessToken(token);
     const now = Date.now();
+    if (rateBucket.size > 100) {
+      for (const [key, timestamps] of rateBucket.entries()) {
+        const fresh = timestamps.filter((t) => now - t < RATE_WINDOW_MS);
+        if (fresh.length === 0) {
+          rateBucket.delete(key);
+        } else {
+          rateBucket.set(key, fresh);
+        }
+      }
+    }
     const history = (rateBucket.get(user.uid) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
     if (history.length >= MAX_REQUESTS_PER_WINDOW) {
       res.status(429).json({

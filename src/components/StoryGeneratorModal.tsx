@@ -220,32 +220,36 @@ export function StoryGeneratorModal({
     setActiveReadingIdx(null);
   }, []);
 
-  const loadScopeWords = useCallback(
-    async (nextScope: StoryWordScope) => {
-      setLoadingCandidates(true);
-      setError(null);
-      try {
-        const loaded = await loadItems(nextScope);
-        const list = buildStoryWordCandidates(loaded);
-        setCandidates(list);
-        // Pre-select up to 7 words so the narrative remains cohesive and logical
-        setSelectedWordKeys(new Set(list.slice(0, 7).map((c) => c.wordId)));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'تعذر تحميل الكلمات لهذا النطاق.');
-        setCandidates([]);
-        setSelectedWordKeys(new Set());
-      } finally {
-        setLoadingCandidates(false);
-      }
-    },
-    [loadItems]
-  );
+  const loadItemsRef = useRef(loadItems);
+  loadItemsRef.current = loadItems;
+  const wasOpenRef = useRef(false);
+
+  const loadScopeWords = useCallback(async (nextScope: StoryWordScope) => {
+    setLoadingCandidates(true);
+    setError(null);
+    try {
+      const loaded = await loadItemsRef.current(nextScope);
+      const list = buildStoryWordCandidates(loaded);
+      setCandidates(list);
+      // Pre-select up to 7 words so the narrative remains cohesive and logical
+      setSelectedWordKeys(new Set(list.slice(0, 7).map((c) => c.wordId)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تحميل الكلمات لهذا النطاق.');
+      setCandidates([]);
+      setSelectedWordKeys(new Set());
+    } finally {
+      setLoadingCandidates(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
       stopSequentialReading();
       return;
     }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setScope(initialScope);
     setLevel(settings.proficiencyLevel);
     setStory(null);
@@ -1010,7 +1014,7 @@ export function StoryGeneratorModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
+        <div className="px-6 pt-4 safe-modal-footer border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => {

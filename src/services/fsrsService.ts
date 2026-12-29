@@ -85,6 +85,7 @@ export function deserializeCard(data?: Partial<FsrsCardData> | null): Card {
     return createEmptyCard(new Date());
   }
   const parsedDue = data.due ? new Date(data.due) : new Date();
+  const parsedLastReview = data.last_review ? new Date(data.last_review) : undefined;
   return {
     due: Number.isNaN(parsedDue.getTime()) ? new Date() : parsedDue,
     stability: Number(data.stability ?? 0),
@@ -94,7 +95,10 @@ export function deserializeCard(data?: Partial<FsrsCardData> | null): Card {
     reps: Number(data.reps ?? 0),
     lapses: Number(data.lapses ?? 0),
     state: (data.state ?? State.New) as State,
-    last_review: data.last_review ? new Date(data.last_review) : undefined,
+    last_review:
+      parsedLastReview && !Number.isNaN(parsedLastReview.getTime())
+        ? parsedLastReview
+        : undefined,
   };
 }
 

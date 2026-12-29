@@ -253,17 +253,21 @@ function isRetryableError(err: ApiClientError): boolean {
     err.errorCode === 'OPENROUTER_MODEL_UNAVAILABLE' ||
     err.errorCode === 'OPENROUTER_PRIVACY_POLICY_BLOCKED' ||
     err.errorCode === 'ANDROID_MISSING_SERVER_URL' ||
-    err.errorCode === 'INVALID_API_RESPONSE'
+    err.errorCode === 'INVALID_API_RESPONSE' ||
+    err.errorCode === 'REQUEST_TIMEOUT'
   ) {
     return false;
   }
   return err.status === 429 || err.status === 502 || err.status === 503 || err.status === 504;
 }
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 45_000;
+
 async function authorizedPostOnce<T>(
   endpoint: string,
   bodyObj: Record<string, unknown>,
-  token: string
+  token: string,
+  timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS
 ): Promise<T> {
   if (isCapacitorLocalhostOrigin() && !/^https?:\/\//i.test(CONFIGURED_API_BASE_URL)) {
     throw new ApiClientError(
@@ -274,17 +278,35 @@ async function authorizedPostOnce<T>(
   }
 
   const targetUrl = resolveApiUrl(endpoint);
-  const res = await fetch(targetUrl, {
-    method: 'POST',
-    cache: 'no-store',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify(bodyObj),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res: Response;
+  let rawText: string;
+  try {
+    res = await fetch(targetUrl, {
+      method: 'POST',
+      cache: 'no-store',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(bodyObj),
+    });
+    rawText = await res.text();
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiClientError(
+        504,
+        'REQUEST_TIMEOUT',
+        'انتهت مهلة الاتصال بالخادم. يرجى التحقق من اتصال الإنترنت وإعادة المحاولة.'
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
-  const rawText = await res.text();
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const looksLikeHtml =
     contentType.includes('text/html') ||
@@ -343,7 +365,7 @@ async function authorizedPost<T>(endpoint: string, body: unknown, maxRetries = 2
     data: { session },
   } = await supabase.auth.getSession();
 
-  const token = session?.access_token;
+  let token = session?.access_token;
   if (!token) {
     throw new ApiClientError(401, 'UNAUTHENTICATED', 'يرجى تسجيل الدخول أولاً.');
   }
@@ -354,12 +376,30 @@ async function authorizedPost<T>(endpoint: string, body: unknown, maxRetries = 2
       : {};
 
   let lastError: unknown;
+  let refreshedOnce = false;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
       return await authorizedPostOnce<T>(endpoint, bodyObj, token);
     } catch (err) {
       lastError = err;
       const isApiErr = err instanceof ApiClientError;
+
+      // Refresh expired access token once automatically (common when APK resumes from background)
+      if (isApiErr && err.status === 401 && !refreshedOnce) {
+        refreshedOnce = true;
+        try {
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          const newToken = refreshed?.session?.access_token;
+          if (newToken && newToken !== token) {
+            token = newToken;
+            attempt -= 1;
+            continue;
+          }
+        } catch {
+          // Fall through and throw original 401 error
+        }
+      }
+
       const retryable = isApiErr ? isRetryableError(err) : true;
 
       if (!retryable || attempt >= maxRetries) {

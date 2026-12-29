@@ -89,6 +89,9 @@ export async function speakNativeTextAsync(options: {
   const pitch = Math.min(2.0, Math.max(0.5, options.pitch ?? 1.0));
   const volume = Math.min(1.0, Math.max(0.0, options.volume ?? 1.0));
 
+  const myToken = nativeSpeechToken + 1;
+  nativeSpeechToken = myToken;
+
   try {
     await TextToSpeech.speak({
       text: clean,
@@ -97,7 +100,7 @@ export async function speakNativeTextAsync(options: {
       pitch,
       volume,
     });
-    return true;
+    return nativeSpeechToken === myToken;
   } catch {
     return false;
   }
@@ -111,6 +114,7 @@ export function speakText(options: {
   pitch?: number;
   slow?: boolean;
   repeat?: number;
+  onError?: (warning: string) => void;
 }): SpeechResult {
   const clean = options.text.trim();
   if (!clean) {
@@ -143,7 +147,11 @@ export function speakText(options: {
           });
         }
       } catch {
-        // Ignore cancelled or unavailable TTS engine errors
+        if (nativeSpeechToken === myToken) {
+          options.onError?.(
+            `تعذر تشغيل محرك النطق للغة (${targetLang}) على هذا الجهاز. تأكد من تثبيت حزمة الصوت من إعدادات الهاتف.`
+          );
+        }
       }
     })();
 

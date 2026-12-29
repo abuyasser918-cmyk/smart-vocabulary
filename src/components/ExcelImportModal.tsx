@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { batchCompleteWordsApi } from '../services/apiClient';
 import {
   autoDetectColumnMapping,
-  downloadArabicExcelTemplate,
+  downloadArabicExcelTemplateAsync,
   extractSheetRows,
   isValidHttpsUrl,
   readExcelFileInBrowser,
@@ -627,7 +627,12 @@ export function ExcelImportModal({
               });
               rowsToBatchSave.forEach(({ rowTarget }, idx) => {
                 const saveRes = batchResults[idx];
-                if (saveRes && (!saveRes.alreadyLinkedToTarget || saveRes.addedMeaningsCount > 0)) {
+                if (!saveRes) {
+                  rowTarget.status = 'failed';
+                  rowTarget.errorMessage = 'لم يرجع الخادم نتيجة حفظ لهذا الصف.';
+                  return;
+                }
+                if (!saveRes.alreadyLinkedToTarget || saveRes.addedMeaningsCount > 0) {
                   savedItemsSinceEmit.push(saveRes.savedWordDetails);
                 }
                 rowTarget.status = 'done';
@@ -911,7 +916,12 @@ export function ExcelImportModal({
         const savedRowIndices = new Set<number>();
         batchSlice.forEach((item, idx) => {
           const saveRes = batchResults[idx];
-          if (saveRes && (!saveRes.alreadyLinkedToTarget || saveRes.addedMeaningsCount > 0)) {
+          if (!saveRes) {
+            failedSaveCount += 1;
+            lastSaveError = lastSaveError || 'لم يكتمل حفظ أحد الصفوف داخل الدفعة.';
+            return;
+          }
+          if (!saveRes.alreadyLinkedToTarget || saveRes.addedMeaningsCount > 0) {
             savedItemsInBatch.push(saveRes.savedWordDetails);
           }
           savedRowIndices.add(item.rowIndex);
@@ -1047,7 +1057,16 @@ export function ExcelImportModal({
                 </div>
                 <button
                   type="button"
-                  onClick={downloadArabicExcelTemplate}
+                  onClick={() => {
+                    setError(null);
+                    void downloadArabicExcelTemplateAsync().catch((err) => {
+                      setError(
+                        err instanceof Error
+                          ? err.message
+                          : 'تعذر تنزيل قالب Excel على هذا الجهاز.'
+                      );
+                    });
+                  }}
                   className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-sky-600 text-slate-800 dark:text-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
                 >
                   <Download className="w-4 h-4" />
@@ -1593,7 +1612,7 @@ export function ExcelImportModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
+        <div className="px-6 pt-4 safe-modal-footer border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={handleClose}

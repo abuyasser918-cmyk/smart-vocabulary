@@ -291,8 +291,15 @@ async function fetchImagePayload(
       attemptResult = await fetchWithSafeRedirects(targetUrl, true);
     }
   } catch (err) {
-    // Fallback to http:// if https:// handshake/connection failed for an older image host
-    if (targetUrl.startsWith('https://')) {
+    const code = err instanceof Error ? err.message : '';
+    const skipHttpFallback =
+      code === 'BLOCKED_IP' ||
+      code === 'BLOCKED_HOST' ||
+      code === 'UNSUPPORTED_PROTOCOL' ||
+      code === 'TOO_MANY_REDIRECTS' ||
+      code === 'BAD_URL';
+    // Fallback to http:// only if https:// handshake/connection failed for an older image host
+    if (!skipHttpFallback && targetUrl.startsWith('https://')) {
       const httpUrl = `http://${targetUrl.slice('https://'.length)}`;
       attemptResult = await fetchWithSafeRedirects(httpUrl, false);
     } else {
@@ -320,15 +327,11 @@ async function fetchImagePayload(
 
   const buffer = await readResponseWithLimit(response, MAX_IMAGE_BYTES);
   const detectedMime = detectImageMimeFromBytes(buffer);
-  const resolvedType = rawContentType.startsWith('image/')
-    ? rawContentType
-    : detectedMime;
-
-  if (!resolvedType) {
+  if (!detectedMime) {
     throw new Error('NOT_AN_IMAGE');
   }
 
-  return { buffer, contentType: resolvedType };
+  return { buffer, contentType: detectedMime };
 }
 
 export async function handleImageProxyRequest(
@@ -346,6 +349,9 @@ export async function handleImageProxyRequest(
     const { buffer, contentType } = await fetchImagePayload(normalized, true);
     res.setHeader('Content-Type', contentType);
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (contentType === 'image/svg+xml') {
+      res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
+    }
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Cache-Control', 'public, max-age=86400');

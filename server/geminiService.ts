@@ -234,12 +234,13 @@ async function runWithRetryAndTimeout<T>(
   let lastError: unknown;
 
   while (attempt <= maxRetries) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race<T>([
         task(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Request timeout')), timeoutMs)
-        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Request timeout')), timeoutMs);
+        }),
       ]);
       return result;
     } catch (err) {
@@ -256,6 +257,8 @@ async function runWithRetryAndTimeout<T>(
       const delayMs = mapped.errorCode === 'QUOTA_EXCEEDED' ? 1800 * (attempt + 1) : 700 * (attempt + 1);
       await new Promise((r) => setTimeout(r, delayMs));
       attempt += 1;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw mapGeminiError(lastError);

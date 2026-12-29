@@ -6,33 +6,41 @@ import {
 } from '@capacitor/local-notifications';
 import type { TadhakkurWordCandidate } from './vocabRepository';
 
-import type { TadhakkurScopeMode } from './tadhakkurService';
+import {
+  buildBalancedTadhakkurOrder,
+  summarizeTadhakkurBreakdown,
+  type TadhakkurBreakdown,
+  type TadhakkurScopeMode,
+} from './tadhakkurService';
 
 const CHANNEL_SOUND_ID = 'tadhakkur_reminders_v1';
 const CHANNEL_SILENT_ID = 'tadhakkur_reminders_silent_v1';
 const REMINDER_ID_BASE = 4100;
 const REMINDER_ID_RANGE = 450; // Covers 4100..4549 safely below TEST_NOTIFICATION_ID (4999)
 const TEST_NOTIFICATION_ID = 4999;
-const MAX_SCHEDULED_REMINDERS = 48;
-const MAX_TODAY_SCHEDULED_REMINDERS = 400; // Safe under Android's 500 pending alarm limit
+const MAX_SCHEDULED_REMINDERS = 96;
+const MAX_TODAY_SCHEDULED_REMINDERS = 360; // Safe under Android's 500 pending alarm limit (12h at 2m)
 const DUBAI_TIMEZONE = 'Asia/Dubai';
 const ACTIVE_START_HOUR = 7; // 07:00 inclusive
 const ACTIVE_END_HOUR = 24; // 24:00 exclusive (00:00-06:59 quiet window)
 
 const DIGEST_KEY_PREFIX = 'sv_native_notif_digest_';
 const META_KEY_PREFIX = 'sv_native_notif_meta_';
+export const NATIVE_NOTIF_META_EVENT = 'sv:native-notif-meta';
 
 export type NativePermissionState = 'granted' | 'denied' | 'prompt' | 'unsupported';
 
 export interface NativeReminderMeta {
   scheduledCount: number;
   lastScheduledAt: string | null;
+  lastScheduledDayKey?: string | null;
   nextFireAt: string | null;
   exactAlarmState: NativePermissionState;
   lastWarning: string | null;
   scope?: TadhakkurScopeMode;
   totalCandidates?: number;
   effectiveIntervalMinutes?: number;
+  breakdown?: TadhakkurBreakdown;
 }
 
 /**
@@ -157,73 +165,73 @@ function getRemainingActiveMinutesTodayDubai(nowMs: number): number {
   return (ACTIVE_END_HOUR - ACTIVE_START_HOUR) * 60;
 }
 
-/**
- * Computes how many alarms and what spacing to use so that in 'today' mode
- * ALL of today's words get notified within active hours (07:00-23:59 Asia/Dubai),
- * regardless of count (up to Android's safe alarm limit).
- */
-function resolveSchedulePlan(params: {
-  nowMs: number;
-  requestedIntervalMinutes: number;
-  candidateCount: number;
-  scope?: TadhakkurScopeMode;
-}): { alarmCount: number; effectiveIntervalMinutes: number; allowSub2Min: boolean } {
-  const baseInterval = Math.min(180, Math.max(2, Math.round(params.requestedIntervalMinutes) || 2));
-  if (params.scope !== 'today' || params.candidateCount <= 0) {
-    return {
-      alarmCount: baseInterval <= 2 ? Math.max(MAX_SCHEDULED_REMINDERS, 96) : MAX_SCHEDULED_REMINDERS,
-      effectiveIntervalMinutes: baseInterval,
-      allowSub2Min: false,
-    };
-  }
-
-  const fullDayActiveMin = (ACTIVE_END_HOUR - ACTIVE_START_HOUR) * 60; // 1020 min
-  const remainingTodayMin = getRemainingActiveMinutesTodayDubai(params.nowMs);
-  const windowForFit = remainingTodayMin >= 60 ? remainingTodayMin : fullDayActiveMin;
-
-  // Check if all unique today words fit inside the active window at requested interval
-  const requiredMinAtBase = params.candidateCount * baseInterval;
-  let effectiveIntervalMinutes = baseInterval;
-  let allowSub2Min = false;
-
-  if (requiredMinAtBase > windowForFit) {
-    // Auto-tighten spacing so every single word of today's list still gets reminded today
-    const fitted = Math.floor(windowForFit / params.candidateCount);
-    effectiveIntervalMinutes = Math.max(1, Math.min(baseInterval, fitted));
-    allowSub2Min = effectiveIntervalMinutes < 2;
-  }
-
-  // Schedule enough notifications to cover ALL unique words (and a generous active-day rotation)
-  const slotsInFullDay = Math.ceil(fullDayActiveMin / effectiveIntervalMinutes);
-  const desiredCount = Math.max(
-    MAX_SCHEDULED_REMINDERS,
-    params.candidateCount,
-    Math.min(slotsInFullDay, baseInterval <= 2 ? 180 : 120)
-  );
-  const alarmCount = Math.min(MAX_TODAY_SCHEDULED_REMINDERS, desiredCount);
-
-  return { alarmCount, effectiveIntervalMinutes, allowSub2Min };
+function getDubaiDateKey(date: Date): string {
+  const formatter = new Intl.DateTimeFormat('en-US', {
+    timeZone: DUBAI_TIMEZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const parts = formatter.formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value ?? '1970';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
 }
 
 /**
- * Generates upcoming reminder timestamps respecting the Dubai 07:00-23:59 active window.
+ * Strictly honors the user's selected interval [2, 5, 10] minutes while scheduling
+ * enough upcoming reminders to cover active hours (07:00-23:59 Asia/Dubai)
+ * safely under Android's 500-alarm cap.
+ */
+function resolveSchedulePlan(params: {
+  requestedIntervalMinutes: number;
+  candidateCount: number;
+  scope?: TadhakkurScopeMode;
+}): { alarmCount: number; effectiveIntervalMinutes: number } {
+  const effectiveIntervalMinutes = Math.min(
+    180,
+    Math.max(2, Math.round(params.requestedIntervalMinutes) || 2)
+  );
+  const fullDayActiveMin = (ACTIVE_END_HOUR - ACTIVE_START_HOUR) * 60; // 1020 min
+  const slotsInFullDay = Math.ceil(fullDayActiveMin / effectiveIntervalMinutes);
+
+  if (params.scope !== 'today' || params.candidateCount <= 0) {
+    return {
+      alarmCount: Math.min(
+        MAX_TODAY_SCHEDULED_REMINDERS,
+        Math.max(MAX_SCHEDULED_REMINDERS, effectiveIntervalMinutes <= 2 ? 120 : MAX_SCHEDULED_REMINDERS)
+      ),
+      effectiveIntervalMinutes,
+    };
+  }
+
+  const desiredCount = Math.max(
+    MAX_SCHEDULED_REMINDERS,
+    params.candidateCount,
+    slotsInFullDay
+  );
+  return {
+    alarmCount: Math.min(MAX_TODAY_SCHEDULED_REMINDERS, desiredCount),
+    effectiveIntervalMinutes,
+  };
+}
+
+/**
+ * Generates upcoming reminder timestamps respecting the Dubai 07:00-23:59 active window
+ * and strictly honoring the requested interval from the very first alarm.
  */
 function buildUpcomingScheduleDates(
   nowMs: number,
   intervalMinutes: number,
-  count: number,
-  allowSub2Min = false
+  count: number
 ): Date[] {
-  const minInterval = allowSub2Min ? 1 : 2;
-  const safeInterval = Math.min(180, Math.max(minInterval, Math.round(intervalMinutes) || 2));
+  const safeInterval = Math.min(180, Math.max(2, Math.round(intervalMinutes) || 2));
   const stepMs = safeInterval * 60_000;
   const dates: Date[] = [];
 
-  // Start one full interval ahead (minimum 1-2 minutes from now to avoid immediate double-fire)
-  const minLeadMs = allowSub2Min ? 60_000 : 2 * 60_000;
-  let cursorMs = nowMs + Math.max(minLeadMs, stepMs);
-  // Align cleanly to the next minute boundary
-  cursorMs = Math.ceil(cursorMs / 60_000) * 60_000;
+  // Start cleanly one full interval ahead (rounded to the second) so 2 min really fires in ~2 min
+  let cursorMs = Math.ceil((nowMs + Math.max(60_000, stepMs)) / 1000) * 1000;
 
   // Hard cap iterations so we never loop endlessly
   const maxSteps = count + 600;
@@ -234,8 +242,8 @@ function buildUpcomingScheduleDates(
       dates.push(candidateDate);
       cursorMs += stepMs;
     } else {
-      // Quiet hours (00:00-06:59 Asia/Dubai): advance in 15-min steps until 07:00
-      cursorMs += 15 * 60_000;
+      // Quiet hours (00:00-06:59 Asia/Dubai): advance in 10-min steps until 07:00
+      cursorMs += 10 * 60_000;
     }
   }
   return dates;
@@ -311,6 +319,9 @@ function saveMeta(userId: string, meta: NativeReminderMeta): void {
   if (typeof window === 'undefined' || !userId) return;
   try {
     window.localStorage.setItem(`${META_KEY_PREFIX}${userId}`, JSON.stringify(meta));
+    window.dispatchEvent(
+      new CustomEvent(NATIVE_NOTIF_META_EVENT, { detail: { userId, meta } })
+    );
   } catch {
     // Ignore storage quota errors
   }
@@ -354,12 +365,9 @@ export async function cancelAllNativeTadhakkurReminders(): Promise<void> {
   }
 }
 
-/**
- * Schedules weak/hard word reminders directly inside Android's alarm manager.
- * Works completely offline and while the phone is locked or the app is closed.
- * No-ops safely on web browsers and PWAs.
- */
-export async function syncNativeLocalReminders(params: {
+let syncMutex: Promise<unknown> = Promise.resolve();
+
+async function runSyncNativeLocalRemindersImpl(params: {
   userId: string;
   enabled: boolean;
   intervalMinutes: number;
@@ -375,17 +383,21 @@ export async function syncNativeLocalReminders(params: {
 
   const perm = await getNativeNotificationPermissionState();
   const exactAlarmState = await getNativeExactAlarmState();
+  const todayDubaiKey = getDubaiDateKey(new Date());
+  const breakdown = summarizeTadhakkurBreakdown(candidates);
 
   if (!enabled || candidates.length === 0) {
     await cancelAllNativeTadhakkurReminders();
     const cleared: NativeReminderMeta = {
       scheduledCount: 0,
       lastScheduledAt: new Date().toISOString(),
+      lastScheduledDayKey: todayDubaiKey,
       nextFireAt: null,
       exactAlarmState,
       lastWarning: null,
       scope,
       totalCandidates: candidates.length,
+      breakdown,
     };
     saveMeta(userId, cleared);
     try {
@@ -400,30 +412,52 @@ export async function syncNativeLocalReminders(params: {
     const meta: NativeReminderMeta = {
       scheduledCount: 0,
       lastScheduledAt: null,
+      lastScheduledDayKey: null,
       nextFireAt: null,
       exactAlarmState,
       lastWarning: 'يجب السماح بإذن الإشعارات داخل التطبيق أولاً.',
       scope,
       totalCandidates: candidates.length,
+      breakdown,
     };
     saveMeta(userId, meta);
     return meta;
   }
 
-  // Hash ALL candidates (no truncation) so adding/removing any word triggers reschedule
+  // Hash day + ALL candidates + fields so edits or a new morning always trigger reschedule
   const candidateIdsDigest = candidates
-    .map((c) => `${c.meaning.id}:${c.meaning.arabicTranslation.length}`)
+    .map(
+      (c) =>
+        `${c.meaning.id}:${c.reason}:${c.meaning.arabicTranslation.length}:${c.meaning.germanSentence?.length ?? 0}:${c.item.word.plural?.length ?? 0}`
+    )
     .join(',');
-  const digest = `fmt4|${scope ?? 'active'}|${enabled}|${intervalMinutes}|${soundEnabled}|${candidates.length}|${candidateIdsDigest}`;
+  const digest = `fmt7|${todayDubaiKey}|${scope ?? 'today'}|${enabled}|${intervalMinutes}|${soundEnabled}|${candidates.length}|${candidateIdsDigest}`;
 
   if (!force) {
     try {
       const prevDigest = window.localStorage.getItem(`${DIGEST_KEY_PREFIX}${userId}`);
+      const prevMeta = getNativeReminderMeta(userId);
       const pendingCount = await getNativePendingReminderCount();
       const minExpectedPending =
-        scope === 'today' ? Math.min(MAX_TODAY_SCHEDULED_REMINDERS, Math.max(12, candidates.length)) : 12;
-      if (prevDigest === digest && pendingCount >= minExpectedPending) {
-        return getNativeReminderMeta(userId);
+        scope === 'today'
+          ? Math.min(MAX_TODAY_SCHEDULED_REMINDERS, Math.max(40, Math.min(candidates.length, 120)))
+          : 24;
+      if (
+        prevDigest === digest &&
+        prevMeta?.lastScheduledDayKey === todayDubaiKey &&
+        pendingCount >= minExpectedPending
+      ) {
+        if (prevMeta && prevMeta.scheduledCount !== pendingCount) {
+          const syncedMeta: NativeReminderMeta = {
+            ...prevMeta,
+            scheduledCount: pendingCount,
+            exactAlarmState,
+            breakdown,
+          };
+          saveMeta(userId, syncedMeta);
+          return syncedMeta;
+        }
+        return prevMeta;
       }
     } catch {
       // Proceed to reschedule
@@ -435,7 +469,6 @@ export async function syncNativeLocalReminders(params: {
 
   const nowMs = Date.now();
   const plan = resolveSchedulePlan({
-    nowMs,
     requestedIntervalMinutes: intervalMinutes,
     candidateCount: candidates.length,
     scope,
@@ -444,22 +477,16 @@ export async function syncNativeLocalReminders(params: {
   const fireDates = buildUpcomingScheduleDates(
     nowMs,
     plan.effectiveIntervalMinutes,
-    plan.alarmCount,
-    plan.allowSub2Min
+    plan.alarmCount
   );
 
-  // Shuffle lightly so repeated app opens don't always show the exact same first word
-  const pool = [...candidates];
-  if (pool.length > 2) {
-    const offset = Math.floor(Math.random() * pool.length);
-    const rotated = pool.splice(offset);
-    pool.unshift(...rotated);
-  }
-
+  // Shuffle within categories & interleave round-robin so weak, reviewed/good, and new words mix evenly
+  const balancedPool = buildBalancedTadhakkurOrder(candidates);
   const channelId = soundEnabled ? CHANNEL_SOUND_ID : CHANNEL_SILENT_ID;
 
   const notifications: LocalNotificationSchema[] = fireDates.map((fireDate, index) => {
-    const candidate = pool[index % pool.length];
+    const candidate = balancedPool[index % balancedPool.length];
+    const safeAt = new Date(Math.max(fireDate.getTime(), Date.now() + 30_000));
     return {
       id: REMINDER_ID_BASE + index,
       title: buildCompactTitle(candidate),
@@ -468,8 +495,10 @@ export async function syncNativeLocalReminders(params: {
       channelId,
       autoCancel: true,
       iconColor: '#2563EB',
+      foreground: soundEnabled,
+      isExactNotification: exactAlarmState === 'granted',
       schedule: {
-        at: fireDate,
+        at: safeAt,
         allowWhileIdle: true,
       },
       extra: {
@@ -482,7 +511,7 @@ export async function syncNativeLocalReminders(params: {
 
   // Schedule in safe batches of 50 so Android OEMs never reject large single-call batches
   const BATCH_SIZE = 50;
-  let scheduledCount = 0;
+  let requestedScheduledCount = 0;
   let hasScheduleWarning = false;
   let batchError: string | null = null;
 
@@ -490,7 +519,7 @@ export async function syncNativeLocalReminders(params: {
     const chunk = notifications.slice(i, i + BATCH_SIZE);
     try {
       const res = await LocalNotifications.schedule({ notifications: chunk });
-      scheduledCount += chunk.length;
+      requestedScheduledCount += chunk.length;
       if (res.warning) {
         hasScheduleWarning = true;
       }
@@ -500,28 +529,40 @@ export async function syncNativeLocalReminders(params: {
     }
   }
 
+  // Read back the TRUE pending alarm count accepted by Android's AlarmManager
+  const verifiedPendingCount = await getNativePendingReminderCount();
+  const scheduledCount = verifiedPendingCount > 0 ? verifiedPendingCount : requestedScheduledCount;
+  const remainingTodayMin = getRemainingActiveMinutesTodayDubai(nowMs);
+  const overflowsToday =
+    scope === 'today' && candidates.length * plan.effectiveIntervalMinutes > remainingTodayMin;
+
   const nowIso = new Date().toISOString();
-  const warningMsg = batchError && scheduledCount === 0
-    ? `تعذر جدولة الإشعارات المحلية: ${batchError}`
-    : batchError
-    ? `تمت جدولة ${scheduledCount} من أصل ${notifications.length} تنبيه (حد النظام). عند فتح التطبيق لاحقاً ستُستكمل البقية تلقائياً.`
-    : hasScheduleWarning
-    ? 'تمت الجدولة بنجاح، ولأعلى دقة عند قفل الشاشة يرجى تفعيل «المنبّهات والتذكيرات الدقيقة» من إعدادات الهاتف.'
-    : exactAlarmState === 'denied'
-    ? 'يفضّل تفعيل إذن «المنبّهات الدقيقة» في إعدادات التطبيق لضمان وصول الإشعار بالثانية.'
-    : scope === 'today' && candidates.length > MAX_TODAY_SCHEDULED_REMINDERS
-    ? `قائمة اليوم تحتوي على ${candidates.length} كلمة، وتمت جدولة أول ${MAX_TODAY_SCHEDULED_REMINDERS} تنبيه في دفعة واحدة بسبب حد نظام Android للمنبّهات. عند فتح التطبيق لاحقاً ستُستكمل بقية الكلمات تلقائياً.`
-    : null;
+  const warningMsg =
+    batchError && scheduledCount === 0
+      ? `تعذر جدولة الإشعارات المحلية: ${batchError}`
+      : exactAlarmState === 'denied' || exactAlarmState === 'prompt'
+      ? 'مهم جداً: يجب تفعيل إذن «المنبّهات الدقيقة» (زر التفعيل أدناه) حتى تصل إشعارات كل 2/5/10 دقائق في وقتها الدقيق عند قفل الشاشة.'
+      : batchError
+      ? `تمت جدولة ${scheduledCount} من أصل ${notifications.length} تنبيه (حد النظام). عند فتح التطبيق لاحقاً ستُستكمل البقية تلقائياً.`
+      : hasScheduleWarning
+      ? 'تمت الجدولة بنجاح، ولأعلى دقة عند قفل الشاشة يرجى تفعيل «المنبّهات والتذكيرات الدقيقة» من إعدادات الهاتف.'
+      : scope === 'today' && candidates.length > MAX_TODAY_SCHEDULED_REMINDERS
+      ? `قائمة اليوم تحتوي على ${candidates.length} كلمة، وتمت جدولة أول ${MAX_TODAY_SCHEDULED_REMINDERS} تنبيه في دفعة واحدة بسبب حد نظام Android للمنبّهات. عند فتح التطبيق لاحقاً ستُستكمل البقية تلقائياً.`
+      : overflowsToday
+      ? `تمت الجدولة كل ${plan.effectiveIntervalMinutes} د بانتظام. بما أن قائمة اليوم كبيرة (${candidates.length} كلمة)، ستُستكمل بقية الكلمات تلقائياً بدءاً من 07:00 صباحاً بتوقيت الإمارات.`
+      : null;
 
   const meta: NativeReminderMeta = {
     scheduledCount,
     lastScheduledAt: nowIso,
+    lastScheduledDayKey: todayDubaiKey,
     nextFireAt: fireDates[0] ? fireDates[0].toISOString() : null,
     exactAlarmState,
     lastWarning: warningMsg,
     scope,
     totalCandidates: candidates.length,
     effectiveIntervalMinutes: plan.effectiveIntervalMinutes,
+    breakdown,
   };
 
   saveMeta(userId, meta);
@@ -532,6 +573,30 @@ export async function syncNativeLocalReminders(params: {
   }
 
   return meta;
+}
+
+/**
+ * Schedules reminders directly inside Android's alarm manager.
+ * Serialized with a mutex so concurrent triggers never cancel each other mid-schedule.
+ * Works completely offline and while the phone is locked or the app is closed.
+ * No-ops safely on web browsers and PWAs.
+ */
+export function syncNativeLocalReminders(params: {
+  userId: string;
+  enabled: boolean;
+  intervalMinutes: number;
+  soundEnabled: boolean;
+  candidates: TadhakkurWordCandidate[];
+  scope?: TadhakkurScopeMode;
+  force?: boolean;
+}): Promise<NativeReminderMeta | null> {
+  if (!isNativeAndroidApp()) return Promise.resolve(null);
+  const nextRun = syncMutex.then(
+    () => runSyncNativeLocalRemindersImpl(params),
+    () => runSyncNativeLocalRemindersImpl(params)
+  );
+  syncMutex = nextRun.catch(() => undefined);
+  return nextRun;
 }
 
 /**
@@ -558,6 +623,7 @@ export async function sendNativeTestNotification(
   }
 
   await ensureAndroidChannelsCreated();
+  const exactAlarmState = await getNativeExactAlarmState();
   const fireAt = new Date(Date.now() + 3000);
   const channelId = soundEnabled ? CHANNEL_SOUND_ID : CHANNEL_SILENT_ID;
 
@@ -579,6 +645,8 @@ export async function sendNativeTestNotification(
           channelId,
           autoCancel: true,
           iconColor: '#2563EB',
+          foreground: soundEnabled,
+          isExactNotification: exactAlarmState === 'granted',
           schedule: {
             at: fireAt,
             allowWhileIdle: true,
@@ -600,6 +668,45 @@ export async function sendNativeTestNotification(
       error: err instanceof Error ? err.message : 'تعذر جدولة الإشعار التجريبي.',
     };
   }
+}
+
+export function attachNativeNotificationReceivedListener(
+  onReceive: (payload: { meaningId?: string | null; triggerTadhakkur?: boolean }) => void
+): () => void {
+  if (!isNativeAndroidApp()) return () => undefined;
+
+  let handle: PluginListenerHandle | null = null;
+  let disposed = false;
+
+  void LocalNotifications.addListener(
+    'localNotificationReceived',
+    (notification: LocalNotificationSchema) => {
+      const extra = (notification?.extra ?? {}) as {
+        meaningId?: unknown;
+        triggerTadhakkur?: unknown;
+      };
+      onReceive({
+        meaningId: typeof extra.meaningId === 'string' ? extra.meaningId : null,
+        triggerTadhakkur: Boolean(extra.triggerTadhakkur),
+      });
+    }
+  )
+    .then((h) => {
+      if (disposed) {
+        void h.remove();
+      } else {
+        handle = h;
+      }
+    })
+    .catch(() => undefined);
+
+  return () => {
+    disposed = true;
+    if (handle) {
+      void handle.remove();
+      handle = null;
+    }
+  };
 }
 
 export function attachNativeNotificationTapListener(

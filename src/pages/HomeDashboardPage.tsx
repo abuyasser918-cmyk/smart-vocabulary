@@ -24,6 +24,12 @@ import {
   triggerTadhakkurNow,
   type TadhakkurPrefs,
 } from '../services/tadhakkurService';
+import { updatePushScheduleConfigApi } from '../services/apiClient';
+import {
+  getNativeReminderMeta,
+  isNativeAndroidApp,
+  NATIVE_NOTIF_META_EVENT,
+} from '../services/nativeNotificationsService';
 import { getLocalDayKey } from '../services/fsrsService';
 import { formatDbErrorForUser } from '../supabase/client';
 import { DashboardMetricsGrid } from '../components/DashboardMetricsGrid';
@@ -94,8 +100,18 @@ export function HomeDashboardPage({
   );
   const [minutesUntilNextTadhakkur, setMinutesUntilNextTadhakkur] = useState<number>(() => {
     const p = getTadhakkurPrefs(userId);
+    if (isNativeAndroidApp()) {
+      const meta = getNativeReminderMeta(userId);
+      const nextFireMs = meta?.nextFireAt ? Date.parse(meta.nextFireAt) : 0;
+      if (Number.isFinite(nextFireMs) && nextFireMs > Date.now()) {
+        return Math.max(1, Math.ceil((nextFireMs - Date.now()) / 60_000));
+      }
+    }
     const nextMs = getNextTadhakkurTickMs(userId);
-    return nextMs > 0 ? Math.max(1, Math.ceil((nextMs - Date.now()) / 60_000)) : p.intervalMinutes;
+    if (nextMs > 0) {
+      return Math.min(p.intervalMinutes, Math.max(1, Math.ceil((nextMs - Date.now()) / 60_000)));
+    }
+    return p.intervalMinutes;
   });
 
   const dashboardCacheRef = useRef<{
@@ -117,8 +133,18 @@ export function HomeDashboardPage({
       const nextPrefs = getTadhakkurPrefs(userId);
       setTadhakkurPrefs(nextPrefs);
       if (nextPrefs.enabled) {
+        if (isNativeAndroidApp()) {
+          const meta = getNativeReminderMeta(userId);
+          const nextFireMs = meta?.nextFireAt ? Date.parse(meta.nextFireAt) : 0;
+          if (Number.isFinite(nextFireMs) && nextFireMs > Date.now()) {
+            setMinutesUntilNextTadhakkur(Math.max(1, Math.ceil((nextFireMs - Date.now()) / 60_000)));
+            return;
+          }
+        }
         const nextMs = ensureTadhakkurTickInitialized(userId, nextPrefs.intervalMinutes);
-        setMinutesUntilNextTadhakkur(Math.max(1, Math.ceil((nextMs - Date.now()) / 60_000)));
+        setMinutesUntilNextTadhakkur(
+          Math.min(nextPrefs.intervalMinutes, Math.max(1, Math.ceil((nextMs - Date.now()) / 60_000)))
+        );
       }
     };
     const onPoolDirty = () => {
@@ -126,6 +152,7 @@ export function HomeDashboardPage({
     };
     window.addEventListener(TADHAKKUR_PREFS_EVENT, refreshTadhakkurInfo);
     window.addEventListener(TADHAKKUR_POOL_DIRTY_EVENT, onPoolDirty);
+    window.addEventListener(NATIVE_NOTIF_META_EVENT, refreshTadhakkurInfo);
     if (isActive) {
       refreshTadhakkurInfo();
     }
@@ -134,6 +161,7 @@ export function HomeDashboardPage({
       if (timer !== null) window.clearInterval(timer);
       window.removeEventListener(TADHAKKUR_PREFS_EVENT, refreshTadhakkurInfo);
       window.removeEventListener(TADHAKKUR_POOL_DIRTY_EVENT, onPoolDirty);
+      window.removeEventListener(NATIVE_NOTIF_META_EVENT, refreshTadhakkurInfo);
     };
   }, [userId, isActive]);
 
@@ -473,8 +501,15 @@ export function HomeDashboardPage({
               const saved = saveTadhakkurPrefs(userId, {
                 ...tadhakkurPrefs,
                 enabled: nextEnabled,
+                updatedAtMs: Date.now(),
               });
               setTadhakkurPrefs(saved);
+              void updatePushScheduleConfigApi({
+                enabled: saved.enabled,
+                intervalMinutes: saved.intervalMinutes,
+                scope: saved.scope,
+                soundEnabled: saved.soundEnabled,
+              }).catch(() => undefined);
               if (
                 nextEnabled &&
                 saved.browserNotifications &&

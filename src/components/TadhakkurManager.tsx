@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatFirestoreErrorForUser, isQuotaExceededError } from '../supabase/client';
 import { buildImageProxyUrl } from '../services/imageUrlService';
 import {
+  attachNativeNotificationReceivedListener,
   attachNativeNotificationTapListener,
+  getNativeNotificationPermissionState,
   isNativeAndroidApp,
   syncNativeLocalReminders,
 } from '../services/nativeNotificationsService';
@@ -226,7 +228,8 @@ export function TadhakkurManager({
         const picked = pickNextTadhakkurCandidate(
           userId,
           pool.candidates,
-          opts.excludeMeaningId
+          opts.excludeMeaningId,
+          { scope: effectiveScope }
         );
         if (!picked) return;
 
@@ -238,7 +241,11 @@ export function TadhakkurManager({
         if (currentPrefs.soundEnabled) {
           playTadhakkurChime();
         }
-        if (currentPrefs.browserNotifications && !opts.suppressBrowserNotification) {
+        if (
+          !isNativeAndroidApp() &&
+          currentPrefs.browserNotifications &&
+          !opts.suppressBrowserNotification
+        ) {
           void dispatchBrowserTadhakkurNotification(
             picked,
             () => {
@@ -299,11 +306,13 @@ export function TadhakkurManager({
       if (dirtyRefreshTimer !== null) {
         window.clearTimeout(dirtyRefreshTimer);
       }
+      // On native Android, debounce longer so rapid quiz answers don't cancel & reschedule 360 alarms repeatedly
+      const debounceMs = isNativeAndroidApp() ? 4000 : 500;
       dirtyRefreshTimer = window.setTimeout(() => {
         dirtyRefreshTimer = null;
         const latestScope = getTadhakkurPrefs(userId).scope;
         void ensurePool(latestScope, true).catch(() => {});
-      }, 350);
+      }, debounceMs);
     };
 
     const onStatePatched = (ev: Event) => {
@@ -472,6 +481,22 @@ export function TadhakkurManager({
       }
     });
 
+    const detachNativeReceive = attachNativeNotificationReceivedListener((payload) => {
+      if (!userId || !payload.meaningId) return;
+      const latestPrefs = getTadhakkurPrefs(userId);
+      if (!latestPrefs.enabled) return;
+      scheduleNextTadhakkurTick(userId, latestPrefs.intervalMinutes);
+      void ensurePool(latestPrefs.scope, false).then((pool) => {
+        const matched = pool.candidates.find((c) => c.meaning.id === payload.meaningId);
+        if (matched) {
+          setEmptyNotice(null);
+          setBrokenImg(false);
+          setSpeechWarning(null);
+          setActiveCandidate(matched);
+        }
+      });
+    });
+
     // Warm-sync weak/hard words to the server queue shortly after app start only when Tadhakkur is enabled
     let warmSyncTimer: number | null = null;
     if (userId) {
@@ -533,23 +558,29 @@ export function TadhakkurManager({
       window.removeEventListener(TADHAKKUR_STATE_PATCHED_EVENT, onStatePatched);
       window.removeEventListener(TADHAKKUR_TRIGGER_NOW_EVENT, onTriggerNow);
       detachNativeTap();
+      detachNativeReceive();
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', onSwMessage);
       }
     };
   }, [userId, fireReminder, ensurePool]);
 
-  // Background 10-minute (configurable) scheduler
+  // Background configurable scheduler (on native Android with permission granted, AlarmManager drives delivery directly)
   useEffect(() => {
     if (!userId || !prefs.enabled) return undefined;
 
     ensureTadhakkurTickInitialized(userId, prefs.intervalMinutes);
 
-    const checkTick = (fromVisibilityResume = false) => {
+    const checkTick = async (fromVisibilityResume = false) => {
       const latestPrefs = getTadhakkurPrefs(userId);
       if (!latestPrefs.enabled) return;
       // Pause automatic reminders during Dubai blocked/quiet hours (00:00-06:59)
       if (!isWithinDubaiActiveWindow()) return;
+      // On Android APK with native permission granted, AlarmManager + localNotificationReceived is the single source of truth
+      if (isNativeAndroidApp()) {
+        const perm = await getNativeNotificationPermissionState();
+        if (perm === 'granted') return;
+      }
       const targetMs = ensureTadhakkurTickInitialized(userId, latestPrefs.intervalMinutes);
       if (Date.now() >= targetMs) {
         scheduleNextTadhakkurTick(userId, latestPrefs.intervalMinutes);
@@ -560,10 +591,30 @@ export function TadhakkurManager({
       }
     };
 
-    const timerId = window.setInterval(() => checkTick(false), 10_000);
+    const timerId = window.setInterval(() => void checkTick(false), 10_000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        checkTick(true);
+        void checkTick(true);
+        // Always check & refill Android offline alarm buffer on resume (even if pool cache is fresh)
+        if (isNativeAndroidApp()) {
+          const latestPrefs = getTadhakkurPrefs(userId);
+          if (latestPrefs.enabled) {
+            const cachedPool = poolRef.current;
+            if (cachedPool && cachedPool.scope === latestPrefs.scope && !dirtyRef.current) {
+              void syncNativeLocalReminders({
+                userId,
+                enabled: latestPrefs.enabled,
+                intervalMinutes: latestPrefs.intervalMinutes,
+                soundEnabled: latestPrefs.soundEnabled,
+                candidates: cachedPool.candidates,
+                scope: latestPrefs.scope,
+                force: false,
+              }).catch(() => undefined);
+            } else {
+              void ensurePool(latestPrefs.scope, false).catch(() => {});
+            }
+          }
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -572,7 +623,7 @@ export function TadhakkurManager({
       window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [userId, prefs.enabled, prefs.intervalMinutes, fireReminder]);
+  }, [userId, prefs.enabled, prefs.intervalMinutes, fireReminder, ensurePool]);
 
   const handleDismissCard = () => {
     setActiveCandidate(null);

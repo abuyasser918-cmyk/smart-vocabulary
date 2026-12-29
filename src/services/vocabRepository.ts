@@ -1210,74 +1210,96 @@ export async function fetchTodayWordsForReminder(params: {
   }
 
   // Hydrate any words already studied/reviewed today (pushed to 'future' by FSRS after rating Good/Easy)
+  const extraTodayIds = new Set<string>();
   if (quotaRes.status === 'fulfilled') {
-    const quotaIds = Array.from(
-      new Set([
-        ...Array.from(quotaRes.value.newMeaningIds),
-        ...Array.from(quotaRes.value.reviewedMeaningIds),
-      ])
-    ).filter((id) => Boolean(id) && !seenMeaningIds.has(id));
+    for (const id of quotaRes.value.newMeaningIds) {
+      if (id && !seenMeaningIds.has(id)) extraTodayIds.add(id);
+    }
+    for (const id of quotaRes.value.reviewedMeaningIds) {
+      if (id && !seenMeaningIds.has(id)) extraTodayIds.add(id);
+    }
+  }
 
-    if (quotaIds.length > 0) {
-      const CHUNK = 100;
-      const fetchedMeanings: Meaning[] = [];
-      for (let i = 0; i < quotaIds.length; i += CHUNK) {
-        const chunk = quotaIds.slice(i, i + CHUNK);
-        const { data: mRows } = await supabase
-          .from('meanings')
+  // Extra safety net: include any meaning whose first_learned_day or last_success_day matches today
+  try {
+    const todayKey = getLocalDayKey(new Date());
+    const { data: todayLsRows, error: todayLsErr } = await supabase
+      .from('learning_states')
+      .select('meaning_id')
+      .eq('user_id', params.userId)
+      .or(`first_learned_day.eq.${todayKey},last_success_day.eq.${todayKey}`);
+    if (!todayLsErr && Array.isArray(todayLsRows)) {
+      for (const row of todayLsRows as Array<{ meaning_id?: unknown }>) {
+        const mid = typeof row.meaning_id === 'string' ? row.meaning_id : '';
+        if (mid && !seenMeaningIds.has(mid)) {
+          extraTodayIds.add(mid);
+        }
+      }
+    }
+  } catch {
+    // Non-fatal safety net
+  }
+
+  const quotaIds = Array.from(extraTodayIds);
+  if (quotaIds.length > 0) {
+    const CHUNK = 100;
+    const fetchedMeanings: Meaning[] = [];
+    for (let i = 0; i < quotaIds.length; i += CHUNK) {
+      const chunk = quotaIds.slice(i, i + CHUNK);
+      const { data: mRows } = await supabase
+        .from('meanings')
+        .select('*')
+        .eq('user_id', params.userId)
+        .in('id', chunk);
+      for (const row of (mRows ?? []) as Array<Record<string, unknown>>) {
+        fetchedMeanings.push(fromDbMeaning(row));
+      }
+    }
+
+    if (fetchedMeanings.length > 0) {
+      const wordIds = Array.from(new Set(fetchedMeanings.map((m) => m.wordId)));
+      const meaningIds = fetchedMeanings.map((m) => m.id);
+      const wordsById = new Map<string, Word>();
+      const statesByMeaningId = new Map<string, LearningState>();
+
+      for (let i = 0; i < wordIds.length; i += CHUNK) {
+        const chunk = wordIds.slice(i, i + CHUNK);
+        const { data: wRows } = await supabase
+          .from('words')
           .select('*')
           .eq('user_id', params.userId)
           .in('id', chunk);
-        for (const row of (mRows ?? []) as Array<Record<string, unknown>>) {
-          fetchedMeanings.push(fromDbMeaning(row));
+        for (const row of (wRows ?? []) as Array<Record<string, unknown>>) {
+          const parsed = fromDbWord(row);
+          wordsById.set(parsed.id, parsed);
         }
       }
 
-      if (fetchedMeanings.length > 0) {
-        const wordIds = Array.from(new Set(fetchedMeanings.map((m) => m.wordId)));
-        const meaningIds = fetchedMeanings.map((m) => m.id);
-        const wordsById = new Map<string, Word>();
-        const statesByMeaningId = new Map<string, LearningState>();
-
-        for (let i = 0; i < wordIds.length; i += CHUNK) {
-          const chunk = wordIds.slice(i, i + CHUNK);
-          const { data: wRows } = await supabase
-            .from('words')
-            .select('*')
-            .eq('user_id', params.userId)
-            .in('id', chunk);
-          for (const row of (wRows ?? []) as Array<Record<string, unknown>>) {
-            const parsed = fromDbWord(row);
-            wordsById.set(parsed.id, parsed);
-          }
+      for (let i = 0; i < meaningIds.length; i += CHUNK) {
+        const chunk = meaningIds.slice(i, i + CHUNK);
+        const { data: lsRows } = await supabase
+          .from('learning_states')
+          .select('*')
+          .eq('user_id', params.userId)
+          .in('meaning_id', chunk);
+        for (const row of (lsRows ?? []) as Array<Record<string, unknown>>) {
+          const parsed = fromDbLearningState(row);
+          statesByMeaningId.set(parsed.meaningId, parsed);
         }
+      }
 
-        for (let i = 0; i < meaningIds.length; i += CHUNK) {
-          const chunk = meaningIds.slice(i, i + CHUNK);
-          const { data: lsRows } = await supabase
-            .from('learning_states')
-            .select('*')
-            .eq('user_id', params.userId)
-            .in('meaning_id', chunk);
-          for (const row of (lsRows ?? []) as Array<Record<string, unknown>>) {
-            const parsed = fromDbLearningState(row);
-            statesByMeaningId.set(parsed.meaningId, parsed);
-          }
-        }
-
-        for (const meaning of fetchedMeanings) {
-          const word = wordsById.get(meaning.wordId);
-          if (!word) continue;
-          const ls = statesByMeaningId.get(meaning.id);
-          const item: WordWithDetails = {
-            word,
-            meanings: [meaning],
-            learningStates: ls ? { [meaning.id]: ls } : {},
-            conjugations: {},
-            overallStatus: ls?.status ?? meaning.learningStatus,
-          };
-          pushEntry(item, meaning, ls);
-        }
+      for (const meaning of fetchedMeanings) {
+        const word = wordsById.get(meaning.wordId);
+        if (!word) continue;
+        const ls = statesByMeaningId.get(meaning.id);
+        const item: WordWithDetails = {
+          word,
+          meanings: [meaning],
+          learningStates: ls ? { [meaning.id]: ls } : {},
+          conjugations: {},
+          overallStatus: ls?.status ?? meaning.learningStatus,
+        };
+        pushEntry(item, meaning, ls);
       }
     }
   }

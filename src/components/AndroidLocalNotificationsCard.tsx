@@ -6,6 +6,7 @@ import {
   getNativePendingReminderCount,
   getNativeReminderMeta,
   isNativeAndroidApp,
+  NATIVE_NOTIF_META_EVENT,
   openNativeExactAlarmSettings,
   requestNativeNotificationPermission,
   sendNativeTestNotification,
@@ -26,6 +27,7 @@ interface AndroidLocalNotificationsCardProps {
     newWordsPerDay: number;
     sessionMaxQuestions?: number;
   };
+  onSwitchScopeToToday?: () => void;
 }
 
 /**
@@ -36,6 +38,7 @@ export function AndroidLocalNotificationsCard({
   userId,
   prefs,
   dailySettings,
+  onSwitchScopeToToday,
 }: AndroidLocalNotificationsCardProps) {
   const isNative = isNativeAndroidApp();
   const [permission, setPermission] = useState<NativePermissionState>('prompt');
@@ -64,6 +67,26 @@ export function AndroidLocalNotificationsCard({
     if (!isNative) return;
     void refreshStatus();
   }, [isNative, refreshStatus, prefs.enabled, prefs.intervalMinutes, prefs.soundEnabled, prefs.scope]);
+
+  useEffect(() => {
+    if (!isNative) return undefined;
+    const onMetaUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ userId?: string }>).detail;
+      if (detail?.userId && detail.userId !== userId) return;
+      void refreshStatus();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void refreshStatus();
+      }
+    };
+    window.addEventListener(NATIVE_NOTIF_META_EVENT, onMetaUpdated);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener(NATIVE_NOTIF_META_EVENT, onMetaUpdated);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isNative, refreshStatus, userId]);
 
   if (!isNative) return null;
 
@@ -259,6 +282,13 @@ export function AndroidLocalNotificationsCard({
           المنبّهات القادمة: <strong className="font-mono-num text-[#111827] dark:text-slate-100">{pendingCount}</strong>
         </span>
 
+        <span className="text-[#64748B] dark:text-slate-300">
+          التكرار الفعلي:{' '}
+          <strong className="font-mono-num text-[#111827] dark:text-slate-100">
+            كل {meta?.effectiveIntervalMinutes ?? prefs.intervalMinutes} د
+          </strong>
+        </span>
+
         {meta?.scope ? (
           <span className="text-[#64748B] dark:text-slate-300">
             النطاق المجدول:{' '}
@@ -284,6 +314,37 @@ export function AndroidLocalNotificationsCard({
           </span>
         ) : null}
       </div>
+
+      {meta?.breakdown && meta.breakdown.total > 0 ? (
+        <div className="text-[11px] text-[#475569] dark:text-slate-300 bg-white/70 dark:bg-slate-900/60 border border-[#E2E8F0] dark:border-slate-800 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+          <span>
+            توزيع الكلمات المجدولة (مخلوطة بالتناوب):
+          </span>
+          <span className="font-semibold text-[#E11D48] dark:text-rose-400">
+            ضعيفة/صعبة: <span className="font-mono-num">{meta.breakdown.weakOrHard}</span>
+          </span>
+          <span className="font-semibold text-[#059669] dark:text-emerald-400">
+            مراجعة/جيدة: <span className="font-mono-num">{meta.breakdown.reviewed}</span>
+          </span>
+          <span className="font-semibold text-[#2563EB] dark:text-blue-400">
+            جديدة: <span className="font-mono-num">{meta.breakdown.newWords}</span>
+          </span>
+        </div>
+      ) : null}
+
+      {prefs.scope !== 'today' && onSwitchScopeToToday ? (
+        <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
+          <span>النطاق الحالي يرسل الكلمات الضعيفة والصعبة فقط وليس جميع كلمات اليوم.</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onSwitchScopeToToday()}
+            className="px-2.5 py-1 font-semibold text-white bg-[#2563EB] hover:bg-blue-700 rounded-md whitespace-nowrap"
+          >
+            التبديل إلى كلمات اليوم (الكل)
+          </button>
+        </div>
+      ) : null}
 
       {meta?.lastWarning ? (
         <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">

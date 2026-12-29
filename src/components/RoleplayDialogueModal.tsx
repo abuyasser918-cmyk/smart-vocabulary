@@ -221,8 +221,15 @@ export function RoleplayDialogueModal({
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
+  const wasOpenRef = useRef(false);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
+    }
+    if (wasOpenRef.current) return;
+    wasOpenRef.current = true;
     setStage('setup');
     setLevel(settings.proficiencyLevel);
     setPresetId('auto');
@@ -1071,7 +1078,7 @@ export function RoleplayDialogueModal({
 
         {/* Footer (Setup & Complete actions) */}
         {stage === 'setup' ? (
-          <div className="px-4 py-3 border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
+          <div className="px-4 pt-3 safe-modal-footer border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={onClose}
@@ -1098,7 +1105,7 @@ export function RoleplayDialogueModal({
             </button>
           </div>
         ) : isComplete ? (
-          <div className="px-4 py-2.5 border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end">
+          <div className="px-4 pt-2.5 safe-modal-footer border-t border-[#E2E8F0] dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 flex items-center justify-end">
             <button
               type="button"
               onClick={onClose}

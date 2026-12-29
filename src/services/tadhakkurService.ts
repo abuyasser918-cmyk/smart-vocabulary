@@ -14,9 +14,9 @@ import type { LearningState } from '../types/vocab';
 export type TadhakkurScopeMode = 'active' | 'all' | 'today';
 
 export function normalizeTadhakkurScope(raw: unknown): TadhakkurScopeMode {
+  if (raw === 'active') return 'active';
   if (raw === 'all') return 'all';
-  if (raw === 'today') return 'today';
-  return 'active';
+  return 'today';
 }
 
 export const TADHAKKUR_ACTIVE_START_HOUR = 7;
@@ -53,7 +53,7 @@ export const TADHAKKUR_INTERVAL_OPTIONS = [2, 5, 10] as const;
 export const DEFAULT_TADHAKKUR_PREFS: TadhakkurPrefs = {
   enabled: true,
   intervalMinutes: 2,
-  scope: 'active',
+  scope: 'today',
   browserNotifications: true,
   soundEnabled: true,
 };
@@ -181,14 +181,92 @@ export function scheduleNextTadhakkurTick(userId: string, intervalMinutes: numbe
 
 export function ensureTadhakkurTickInitialized(userId: string, intervalMinutes: number): number {
   const existing = getNextTadhakkurTickMs(userId);
-  if (existing > 0) return existing;
+  const maxAllowedFutureMs = Date.now() + Math.max(1, intervalMinutes) * 60_000 + 30_000;
+  if (existing > 0 && existing <= maxAllowedFutureMs) return existing;
   return scheduleNextTadhakkurTick(userId, intervalMinutes);
+}
+
+export interface TadhakkurBreakdown {
+  total: number;
+  weakOrHard: number;
+  reviewed: number;
+  newWords: number;
+}
+
+export function classifyTadhakkurReason(
+  reason: TadhakkurWordCandidate['reason']
+): 'weakOrHard' | 'reviewed' | 'newWords' {
+  if (reason === 'كلمة جديدة') return 'newWords';
+  if (reason === 'مراجعة اليوم') return 'reviewed';
+  return 'weakOrHard';
+}
+
+export function summarizeTadhakkurBreakdown(
+  candidates: TadhakkurWordCandidate[]
+): TadhakkurBreakdown {
+  let weakOrHard = 0;
+  let reviewed = 0;
+  let newWords = 0;
+  for (const c of candidates) {
+    const bucket = classifyTadhakkurReason(c.reason);
+    if (bucket === 'newWords') newWords += 1;
+    else if (bucket === 'reviewed') reviewed += 1;
+    else weakOrHard += 1;
+  }
+  return { total: candidates.length, weakOrHard, reviewed, newWords };
+}
+
+function shuffleInPlace<T>(arr: T[]): T[] {
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/**
+ * Shuffles candidates within each category (weak/hard, reviewed/good, new)
+ * and interleaves them round-robin so every streak of reminders shows real variety.
+ */
+export function buildBalancedTadhakkurOrder(
+  candidates: TadhakkurWordCandidate[]
+): TadhakkurWordCandidate[] {
+  if (candidates.length <= 2) return shuffleInPlace([...candidates]);
+
+  const weakOrHard: TadhakkurWordCandidate[] = [];
+  const reviewed: TadhakkurWordCandidate[] = [];
+  const newWords: TadhakkurWordCandidate[] = [];
+
+  for (const c of candidates) {
+    const bucket = classifyTadhakkurReason(c.reason);
+    if (bucket === 'newWords') newWords.push(c);
+    else if (bucket === 'reviewed') reviewed.push(c);
+    else weakOrHard.push(c);
+  }
+
+  shuffleInPlace(weakOrHard);
+  shuffleInPlace(reviewed);
+  shuffleInPlace(newWords);
+
+  const buckets = [weakOrHard, reviewed, newWords].filter((b) => b.length > 0);
+  const result: TadhakkurWordCandidate[] = [];
+  const maxLen = Math.max(...buckets.map((b) => b.length));
+
+  for (let i = 0; i < maxLen; i += 1) {
+    for (const bucket of buckets) {
+      if (i < bucket.length) {
+        result.push(bucket[i]);
+      }
+    }
+  }
+  return result;
 }
 
 export function pickNextTadhakkurCandidate(
   userId: string,
   candidates: TadhakkurWordCandidate[],
-  excludeMeaningId?: string
+  excludeMeaningId?: string,
+  options?: { scope?: TadhakkurScopeMode }
 ): TadhakkurWordCandidate | null {
   if (candidates.length === 0) return null;
   if (candidates.length === 1) return candidates[0];
@@ -217,9 +295,11 @@ export function pickNextTadhakkurCandidate(
     if (pool.length === 0) pool = candidates;
   }
 
-  // Pick from top prioritized candidates with light variety
-  const topWindow = Math.min(pool.length, 5);
-  const chosen = pool[Math.floor(Math.random() * topWindow)] ?? pool[0];
+  // In 'today' mode pick uniformly across ALL unvisited words (never bias toward weak-only top 5)
+  const chosen =
+    options?.scope === 'today'
+      ? pool[Math.floor(Math.random() * pool.length)] ?? pool[0]
+      : pool[Math.floor(Math.random() * Math.min(pool.length, 5))] ?? pool[0];
 
   if (typeof window !== 'undefined' && userId && chosen) {
     try {
@@ -309,36 +389,53 @@ export async function requestBrowserNotificationPermission(): Promise<
   }
 }
 
+const LTR_ISOLATE_START = '\u2066';
+const LTR_ISOLATE_END = '\u2069';
+
+function isolateLtr(text: string): string {
+  const clean = text.trim();
+  if (!clean) return '';
+  return `${LTR_ISOLATE_START}${clean}${LTR_ISOLATE_END}`;
+}
+
+function formatPluralWithArticle(rawPlural: string): string {
+  const clean = rawPlural.trim();
+  if (!clean) return '';
+  return /^die\s+/i.test(clean) ? clean : `die ${clean}`;
+}
+
 export function formatTadhakkurPushTitle(candidate: TadhakkurWordCandidate): string {
   const { word } = candidate.item;
   const fullGerman = `${word.article ? `${word.article} ` : ''}${word.germanWord}`.trim();
-  const translation = candidate.meaning.arabicTranslation.trim();
-  const raw = translation
-    ? `تذكّر: ${fullGerman} — ${translation}`
-    : `تذكّر هذه الكلمة: ${fullGerman}`;
-  return raw.slice(0, 140);
+  return isolateLtr(`${fullGerman} 🇩🇪`).slice(0, 120);
 }
 
 export function formatTadhakkurWordBody(candidate: TadhakkurWordCandidate): string {
   const { word } = candidate.item;
   const { meaning } = candidate;
+  const pos = word.partOfSpeech.replace(/_/g, ' ').trim();
   const lines: string[] = [];
 
-  lines.push(`المعنى: ${meaning.arabicTranslation}`);
-  lines.push(`التصنيف: ${candidate.reason} · ${word.partOfSpeech.replace('_', ' ')}`);
-
-  if (word.singular || word.plural) {
-    const nounParts: string[] = [];
-    if (word.singular) nounParts.push(`المفرد: ${word.singular}`);
-    if (word.plural) nounParts.push(`الجمع: ${word.plural}`);
-    lines.push(nounParts.join(' | '));
+  if (meaning.arabicTranslation?.trim()) {
+    lines.push(`المعنى: ${meaning.arabicTranslation.trim()}`);
   }
 
-  if (meaning.germanSentence) {
-    lines.push(`مثال: ${meaning.germanSentence}`);
+  const classificationParts = [pos, candidate.reason].filter(Boolean);
+  if (classificationParts.length > 0) {
+    lines.push(`التصنيف: ${classificationParts.join(' • ')}`);
   }
-  if (meaning.arabicSentenceTranslation) {
-    lines.push(`الترجمة: ${meaning.arabicSentenceTranslation}`);
+
+  if (word.plural?.trim()) {
+    lines.push(`الجمع: ${isolateLtr(formatPluralWithArticle(word.plural))}`);
+  }
+
+  if (meaning.germanSentence?.trim()) {
+    lines.push('مثال:');
+    lines.push(isolateLtr(meaning.germanSentence));
+  }
+
+  if (meaning.arabicSentenceTranslation?.trim()) {
+    lines.push(`الترجمة: ${meaning.arabicSentenceTranslation.trim()}`);
   }
 
   return lines.join('\n');
@@ -375,9 +472,11 @@ export async function syncTadhakkurCandidatesToPushServer(params: {
   if (!userId) return { syncedCount: 0, skipped: true };
 
   const maxCards = scope === 'today' ? 500 : 40;
-  const cards = buildReminderPushCards(candidates, maxCards);
-  const digest = `${scope}|${cards
-    .map((c) => `${c.meaningId}:${c.title}:${c.body.length}:${c.imagePath}`)
+  const orderedCandidates =
+    scope === 'today' ? buildBalancedTadhakkurOrder(candidates) : candidates;
+  const cards = buildReminderPushCards(orderedCandidates, maxCards);
+  const digest = `${scope}|${candidates
+    .map((c) => `${c.meaning.id}:${c.reason}:${c.meaning.arabicTranslation.length}`)
     .join(',')}`;
 
   if (!force && typeof window !== 'undefined') {

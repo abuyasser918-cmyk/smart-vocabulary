@@ -284,6 +284,7 @@ export function TopicsPage({
         </div>
 
         <UnifiedWordWorkspace
+          key={selectedTopic.id}
           userId={userId}
           targetType="موضوع"
           targetId={selectedTopic.id}

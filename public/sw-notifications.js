@@ -99,9 +99,9 @@ self.addEventListener('notificationclick', (event) => {
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
       .then(async (clientList) => {
-        const sameOriginClient =
-          clientList.find((c) => c.url && c.url.startsWith(self.location.origin)) ||
-          clientList[0];
+        const sameOriginClient = clientList.find(
+          (c) => c.url && c.url.startsWith(self.location.origin)
+        );
 
         if (sameOriginClient && 'focus' in sameOriginClient) {
           await sameOriginClient.focus();

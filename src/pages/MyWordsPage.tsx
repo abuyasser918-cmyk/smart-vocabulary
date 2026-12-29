@@ -310,6 +310,7 @@ export function MyWordsPage({
         />
 
         <UnifiedWordWorkspace
+          key={selectedFolder.id}
           userId={userId}
           targetType="مجلد"
           targetId={selectedFolder.id}

@@ -43,7 +43,7 @@ export async function saveGrammarProgress(params: {
   existing?: GrammarProgress | null;
 }): Promise<GrammarProgress> {
   const prev = params.existing;
-  const id = prev?.id || buildGrammarProgressDocId(params.userId, params.lessonId);
+  let resolvedId = prev?.id || buildGrammarProgressDocId(params.userId, params.lessonId);
 
   const nextCompleted =
     typeof params.completed === 'boolean'
@@ -90,6 +90,7 @@ export async function saveGrammarProgress(params: {
     throwIfDbError(lookupErr, 'تعذر التحقق من سجل الدرس');
 
     if (existingRow?.id) {
+      resolvedId = String(existingRow.id);
       const { error: updErr } = await supabase
         .from('grammar_progress')
         .update({
@@ -99,12 +100,12 @@ export async function saveGrammarProgress(params: {
           personal_notes: nextNotes,
           updated_at: nowIso,
         })
-        .eq('id', String(existingRow.id))
+        .eq('id', resolvedId)
         .eq('user_id', params.userId);
       throwIfDbError(updErr, 'تعذر تحديث تقدم الدرس');
     } else {
       const { error: insErr } = await supabase.from('grammar_progress').insert({
-        id,
+        id: resolvedId,
         user_id: params.userId,
         lesson_id: params.lessonId,
         completed: nextCompleted,
@@ -118,7 +119,7 @@ export async function saveGrammarProgress(params: {
   }
 
   return {
-    id,
+    id: resolvedId,
     userId: params.userId,
     lessonId: params.lessonId,
     completed: nextCompleted,

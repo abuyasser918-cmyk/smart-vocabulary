@@ -90,10 +90,15 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   const defaultJsonParser = express.json({ limit: '1mb' });
+  const pushQueueJsonParser = express.json({ limit: '4mb' });
   const migrationJsonParser = express.json({ limit: '25mb' });
   app.use((req, res, next) => {
     if (req.path === '/api/migration/import-and-verify') {
       migrationJsonParser(req, res, next);
+      return;
+    }
+    if (req.path === '/api/push/sync-reminders') {
+      pushQueueJsonParser(req, res, next);
       return;
     }
     defaultJsonParser(req, res, next);
@@ -185,7 +190,10 @@ async function startServer() {
         return await runner(provider, i === 0);
       } catch (err) {
         lastErr = err;
-        if (err instanceof GeminiServiceError && err.errorCode === 'EMPTY_INPUT') {
+        if (
+          err instanceof GeminiServiceError &&
+          (err.errorCode === 'EMPTY_INPUT' || err.errorCode === 'INVALID_REQUEST')
+        ) {
           throw err;
         }
         console.warn(
@@ -1389,6 +1397,14 @@ async function startServer() {
   app.use('/api', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (!err) {
       next();
+      return;
+    }
+    const errObj = err as { type?: string; status?: number };
+    if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+      res.status(413).json({
+        errorCode: 'PAYLOAD_TOO_LARGE',
+        message: 'حجم البيانات المرسلة أكبر من الحد المسموح به على الخادم.',
+      });
       return;
     }
     res.status(400).json({

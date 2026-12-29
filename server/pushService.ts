@@ -83,8 +83,8 @@ export interface StoredReminderQueue {
 
 function normalizeScope(raw: unknown): 'active' | 'all' | 'today' {
   if (raw === 'all') return 'all';
-  if (raw === 'today') return 'today';
-  return 'active';
+  if (raw === 'active') return 'active';
+  return 'today';
 }
 
 export interface RedisStoreAdapter {
@@ -407,7 +407,7 @@ function defaultSettings(nowIso = new Date().toISOString()): PushScheduleConfig 
   return {
     enabled: true,
     intervalMinutes: 2,
-    scope: 'active',
+    scope: 'today',
     soundEnabled: true,
     timezone: PUSH_TIMEZONE,
     startHour: PUSH_ACTIVE_START_HOUR,

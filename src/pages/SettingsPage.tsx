@@ -40,6 +40,7 @@ import {
   type AvailableVoice,
 } from '../services/speechService';
 import { AndroidLocalNotificationsCard } from '../components/AndroidLocalNotificationsCard';
+import { isNativeAndroidApp } from '../services/nativeNotificationsService';
 import { PWAInstallButton } from '../components/PWAInstallButton';
 import {
   detectCurrentDeviceInfo,
@@ -479,6 +480,8 @@ export function SettingsPage({
                 devices: result.devices,
                 maxDevices: result.maxDevices,
                 lastDispatch: prev.accountStatus?.lastDispatch ?? null,
+                reminderQueueCount: prev.accountStatus?.reminderQueueCount ?? 0,
+                reminderQueueUpdatedAt: prev.accountStatus?.reminderQueueUpdatedAt ?? null,
               },
             }
           : prev
@@ -1140,10 +1143,13 @@ export function SettingsPage({
             newWordsPerDay: draft.fsrsConfig.newWordsPerDay,
             sessionMaxQuestions: draft.fsrsConfig.sessionMaxQuestions,
           }}
+          onSwitchScopeToToday={() => updateTadhakkur({ scope: 'today' })}
         />
 
         {/* 4.5.b Background Web Push & Multi-Device Management (up to 4 devices) */}
-        <div className="pt-4 border-t border-[#E2E8F0] dark:border-slate-800 space-y-4">
+        {(() => {
+          const webPushSection = (
+        <div className={isNativeAndroidApp() ? 'pt-3 space-y-4' : 'pt-4 border-t border-[#E2E8F0] dark:border-slate-800 space-y-4'}>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="space-y-1">
               <h3 className="text-sm font-bold text-[#111827] dark:text-slate-100">
@@ -1152,8 +1158,8 @@ export function SettingsPage({
               <p className="text-xs text-[#64748B] dark:text-slate-400 leading-relaxed">
                 الجدول التلقائي بتوقيت الإمارات (Asia/Dubai): من{' '}
                 <strong className="text-[#111827] dark:text-slate-200">07:00 صباحًا</strong> إلى{' '}
-                <strong className="text-[#111827] dark:text-slate-200">12:00 منتصف الليل</strong> (آخر إشعار مجدول{' '}
-                <strong className="text-[#111827] dark:text-slate-200">23:50</strong>)، وتصل حتى عند إغلاق التطبيق تمامًا.
+                <strong className="text-[#111827] dark:text-slate-200">12:00 منتصف الليل</strong> (كل{' '}
+                <strong className="text-[#111827] dark:text-slate-200">{tadhakkurPrefs.intervalMinutes} د</strong>)، وتصل حتى عند إغلاق التطبيق تمامًا.
               </p>
             </div>
 
@@ -1439,7 +1445,7 @@ export function SettingsPage({
                           تنبيه مهم: لم تصل أي دفعة مجدولة من الخادم في الخلفية حتى الآن
                         </div>
                         <div>
-                          نظام التشغيل في الهاتف يُجمّد مؤقت المتصفح تلقائيًا عند ترك التطبيق في الخلفية أو قفل الشاشة، ثم يُظهر التنبيه المتأخر فور فتح التطبيق فقط. لوصول الإشعارات في موعدها أثناء الخلفية يلزم استدعاء مسار الجدولة من <strong dir="ltr">cron-job.org</strong> كل <strong>5 دقائق</strong> بتوقيت <strong dir="ltr">Asia/Dubai</strong> مع الترويسة <strong dir="ltr">x-cron-secret</strong>:
+                          نظام التشغيل في الهاتف يُجمّد مؤقت المتصفح تلقائيًا عند ترك التطبيق في الخلفية أو قفل الشاشة، ثم يُظهر التنبيه المتأخر فور فتح التطبيق فقط. لوصول الإشعارات في موعدها أثناء الخلفية يلزم استدعاء مسار الجدولة من <strong dir="ltr">cron-job.org</strong> كل <strong>{tadhakkurPrefs.intervalMinutes} دقائق</strong> (أو كل دقيقة واحدة) بتوقيت <strong dir="ltr">Asia/Dubai</strong> مع الترويسة <strong dir="ltr">x-cron-secret</strong>:
                         </div>
                         {isAiStudioProxyHost ? (
                           <div className="font-semibold text-rose-800 dark:text-rose-300">
@@ -1461,6 +1467,19 @@ export function SettingsPage({
             </div>
           ) : null}
         </div>
+          );
+          if (isNativeAndroidApp()) {
+            return (
+              <details className="pt-3 border-t border-[#E2E8F0] dark:border-slate-800">
+                <summary className="cursor-pointer text-xs font-semibold text-[#64748B] dark:text-slate-400 hover:text-[#111827] dark:hover:text-slate-200">
+                  إعدادات إشعارات المتصفح / الويب (Web Push لأجهزة أخرى مثل iPhone أو Mac)
+                </summary>
+                {webPushSection}
+              </details>
+            );
+          }
+          return webPushSection;
+        })()}
       </section>
 
       {/* 5. Interactive FSRS Settings */}

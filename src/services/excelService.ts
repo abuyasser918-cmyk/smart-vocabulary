@@ -325,7 +325,7 @@ export function isValidHttpsUrl(url: string): boolean {
   return isValidImageUrlInput(url);
 }
 
-export function downloadArabicExcelTemplate(): void {
+export async function downloadArabicExcelTemplateAsync(): Promise<'shared' | 'downloaded'> {
   const headers = [['الكلمة', 'الترجمة', 'الجملة', 'ترجمة الجملة', 'رابط الصورة']];
   const worksheet = XLSX.utils.aoa_to_sheet(headers);
   worksheet['!cols'] = [
@@ -337,11 +337,17 @@ export function downloadArabicExcelTemplate(): void {
   ];
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, 'الكلمات');
-  void saveWorkbookForPlatform(
+  return saveWorkbookForPlatform(
     workbook,
     'قالب_استيراد_المفردات.xlsx',
     'قالب استيراد المفردات'
   );
+}
+
+export function downloadArabicExcelTemplate(): void {
+  void downloadArabicExcelTemplateAsync().catch(() => {
+    // Caller should prefer downloadArabicExcelTemplateAsync to surface errors
+  });
 }
 
 export interface ExportedWordRow {

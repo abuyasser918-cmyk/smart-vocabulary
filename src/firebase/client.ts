@@ -116,7 +116,7 @@ export function formatFirestoreErrorForUser(
   return fallback;
 }
 
-async function testConnection() {
+export async function checkLegacyFirestoreConnection(): Promise<void> {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -125,5 +125,3 @@ async function testConnection() {
     }
   }
 }
-
-void testConnection();

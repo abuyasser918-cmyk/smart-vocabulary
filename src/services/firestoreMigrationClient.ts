@@ -161,8 +161,8 @@ export function copyLocalTadhakkurPrefsIfPresent(oldUid: string, newUid: string)
     if (oldPrefs && !window.localStorage.getItem(newPrefsKey)) {
       window.localStorage.setItem(newPrefsKey, oldPrefs);
     }
-    const oldTick = window.localStorage.getItem(`tadhakkur_tick_${oldUid}`);
-    const newTickKey = `tadhakkur_tick_${newUid}`;
+    const oldTick = window.localStorage.getItem(`tadhakkur_next_tick_${oldUid}`);
+    const newTickKey = `tadhakkur_next_tick_${newUid}`;
     if (oldTick && !window.localStorage.getItem(newTickKey)) {
       window.localStorage.setItem(newTickKey, oldTick);
     }

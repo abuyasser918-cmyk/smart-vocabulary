@@ -238,6 +238,7 @@ export function SmartWordModal({
         proficiencyLevel: settings.proficiencyLevel,
         manualSentence: useManualDraft ? target.manualSentenceDraft.trim() : undefined,
         manualSentenceLanguage: useManualDraft ? target.manualSentenceLang : undefined,
+        excludeSentence: !useManualDraft ? target.germanSentence?.trim() || undefined : undefined,
         model: settings.aiModel,
       });
 
