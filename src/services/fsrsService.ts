@@ -86,15 +86,42 @@ export function deserializeCard(data?: Partial<FsrsCardData> | null): Card {
   }
   const parsedDue = data.due ? new Date(data.due) : new Date();
   const parsedLastReview = data.last_review ? new Date(data.last_review) : undefined;
+  const rawStability = Number(data.stability ?? 0);
+  const rawDifficulty = Number(data.difficulty ?? 0);
+  const rawState = (data.state ?? State.New) as State;
+  const safeStabilityRaw = Number.isFinite(rawStability) && rawStability > 0 ? rawStability : 0;
+  const safeDifficultyRaw = Number.isFinite(rawDifficulty) && rawDifficulty > 0 ? rawDifficulty : 0;
+
+  let state = rawState;
+  let stability = safeStabilityRaw;
+  let difficulty = safeDifficultyRaw;
+
+  if (state === State.New && stability === 0 && difficulty === 0) {
+    // Untouched new card — valid as-is for ts-fsrs
+  } else if (stability < 0.01 || difficulty < 1) {
+    // Auto-heal corrupted memory state (e.g. { difficulty: 6.5, stability: 0 } saved before fix)
+    if (state === State.New) {
+      state = State.Learning;
+    }
+    stability = Math.max(stability, 0.212);
+    difficulty = Math.min(10, Math.max(difficulty > 0 ? difficulty : 6.5, 1));
+  } else {
+    difficulty = Math.min(10, Math.max(difficulty, 1));
+  }
+
   return {
     due: Number.isNaN(parsedDue.getTime()) ? new Date() : parsedDue,
-    stability: Number(data.stability ?? 0),
-    difficulty: Number(data.difficulty ?? 0),
-    scheduled_days: Number(data.scheduled_days ?? 0),
-    learning_steps: Number(data.learning_steps ?? 0),
-    reps: Number(data.reps ?? 0),
-    lapses: Number(data.lapses ?? 0),
-    state: (data.state ?? State.New) as State,
+    stability,
+    difficulty,
+    scheduled_days: Number.isFinite(Number(data.scheduled_days ?? 0))
+      ? Number(data.scheduled_days ?? 0)
+      : 0,
+    learning_steps: Number.isFinite(Number(data.learning_steps ?? 0))
+      ? Number(data.learning_steps ?? 0)
+      : 0,
+    reps: Number.isFinite(Number(data.reps ?? 0)) ? Number(data.reps ?? 0) : 0,
+    lapses: Number.isFinite(Number(data.lapses ?? 0)) ? Number(data.lapses ?? 0) : 0,
+    state,
     last_review:
       parsedLastReview && !Number.isNaN(parsedLastReview.getTime())
         ? parsedLastReview
@@ -662,6 +689,7 @@ function evaluateCardTransition(
   );
 
   const aggregateRating = computeDailyAggregateRating(nextModeResults, cycleRequiredModes);
+  const markedWeakByUser = Boolean(existingCycle?.markedWeakByUser);
 
   let nextCard: Card;
   let nextLastSuccessDay: string | null = current.lastSuccessDay ?? null;
@@ -680,39 +708,52 @@ function evaluateCardTransition(
     );
     completedAt = now.toISOString();
 
-    // Ensure graduated card moves to at least tomorrow so it clears today's queue across all modes.
-    if (nextCard.due.getTime() <= endOfTodayMs) {
-      const tomorrowDue = new Date(now.getTime() + DAY_MS);
-      nextCard.due = tomorrowDue;
-      nextCard.scheduled_days = Math.max(1, nextCard.scheduled_days || 1);
+    if (markedWeakByUser) {
+      // User explicitly flagged this word as weak today: answering well right now only proves
+      // short-term recall, so keep it weak, do not count today as a mastery day, and re-test tomorrow.
+      nextCard.due = new Date(now.getTime() + DAY_MS);
+      nextCard.scheduled_days = 1;
       nextCard.state = State.Review;
       nextCard.learning_steps = 0;
-    }
-
-    if (current.lastSuccessDay !== todayKey) {
-      nextLastSuccessDay = todayKey;
-      nextSuccessDaysCount += 1;
-    } else {
-      nextLastSuccessDay = todayKey;
-      nextSuccessDaysCount = Math.max(1, nextSuccessDaysCount);
-    }
-
-    if (
-      nextCard.state === State.Review &&
-      nextSuccessDaysCount >= STRONG_MIN_DISTINCT_DAYS &&
-      nextCard.scheduled_days >= STRONG_MIN_INTERVAL_DAYS &&
-      allRequiredModesPassedHistory &&
-      aggregateRating >= 3
-    ) {
-      newStatus = 'قوية';
-    } else if (
-      nextCard.state === State.Relearning ||
-      (current.status === 'ضعيفة' && aggregateRating === 2) ||
-      (aggregateRating === 2 && baseCard.state === State.Review && nextCard.difficulty >= 6.5)
-    ) {
+      nextCard.difficulty = Math.min(10, Math.max(Number(nextCard.difficulty || 0), 6.5));
+      nextLastSuccessDay = null;
+      nextSuccessDaysCount = 0;
       newStatus = 'ضعيفة';
     } else {
-      newStatus = 'قيد التعلم';
+      // Ensure graduated card moves to at least tomorrow so it clears today's queue across all modes.
+      if (nextCard.due.getTime() <= endOfTodayMs) {
+        const tomorrowDue = new Date(now.getTime() + DAY_MS);
+        nextCard.due = tomorrowDue;
+        nextCard.scheduled_days = Math.max(1, nextCard.scheduled_days || 1);
+        nextCard.state = State.Review;
+        nextCard.learning_steps = 0;
+      }
+
+      if (current.lastSuccessDay !== todayKey) {
+        nextLastSuccessDay = todayKey;
+        nextSuccessDaysCount += 1;
+      } else {
+        nextLastSuccessDay = todayKey;
+        nextSuccessDaysCount = Math.max(1, nextSuccessDaysCount);
+      }
+
+      if (
+        nextCard.state === State.Review &&
+        nextSuccessDaysCount >= STRONG_MIN_DISTINCT_DAYS &&
+        nextCard.scheduled_days >= STRONG_MIN_INTERVAL_DAYS &&
+        allRequiredModesPassedHistory &&
+        aggregateRating >= 3
+      ) {
+        newStatus = 'قوية';
+      } else if (
+        nextCard.state === State.Relearning ||
+        (current.status === 'ضعيفة' && aggregateRating === 2) ||
+        (aggregateRating === 2 && baseCard.state === State.Review && nextCard.difficulty >= 6.5)
+      ) {
+        newStatus = 'ضعيفة';
+      } else {
+        newStatus = 'قيد التعلم';
+      }
     }
   } else {
     // Cycle is NOT complete yet (either modes remain or a mode failed and awaits retry).
@@ -724,7 +765,9 @@ function evaluateCardTransition(
       due: new Date(Math.min(endOfTodayMs, keepTodayDueMs)),
     };
 
-    if (failedThisAttempt || aggregateRating === 1) {
+    if (markedWeakByUser) {
+      newStatus = 'ضعيفة';
+    } else if (failedThisAttempt || aggregateRating === 1) {
       newStatus =
         current.status === 'قوية' ||
         current.status === 'ضعيفة' ||
@@ -745,6 +788,7 @@ function evaluateCardTransition(
     requiredModes: cycleRequiredModes,
     completedAt,
     baseCard: baseCardSnapshot,
+    ...(markedWeakByUser ? { markedWeakByUser: true } : {}),
   };
 
   return {
@@ -806,6 +850,89 @@ export function scheduleNextReview(
       lastSuccessDay: evaluated.lastSuccessDay,
       successDaysCount: evaluated.successDaysCount,
       passedQuizModes: evaluated.passedQuizModes,
+    },
+  };
+}
+
+export function buildWeakMarkedLearningState(
+  current: LearningState,
+  now = new Date(),
+  requiredModes?: string[]
+): {
+  updatedState: LearningState;
+  previousStatus: LearningStatusLabel;
+  newStatus: LearningStatusLabel;
+  nextIntervalLabel: string;
+} {
+  const cardBefore = deserializeCard(current.fsrsData);
+  const todayKey = getLocalDayKey(now);
+  const endOfTodayMs = getEndOfTodayMs(now);
+  const existingCycle = getActiveDailyCycle(current, todayKey);
+  const alreadyCompletedToday = Boolean(existingCycle?.completedAt);
+  const dueDate = alreadyCompletedToday
+    ? new Date(now.getTime() + DAY_MS)
+    : new Date(Math.min(endOfTodayMs, now.getTime()));
+
+  const scheduler = buildFsrsScheduler(undefined, true);
+  const againCard = scheduler.next(cardBefore, now, Rating.Again).card;
+  const nextState = alreadyCompletedToday
+    ? State.Review
+    : cardBefore.state === State.New
+    ? State.Learning
+    : State.Relearning;
+  const nextDifficulty = Math.min(10, Math.max(Number(againCard.difficulty || 0), 6.5));
+  const nextStability =
+    Number.isFinite(againCard.stability) && againCard.stability >= 0.01
+      ? againCard.stability
+      : 0.212;
+
+  const nextCard: Card = {
+    ...againCard,
+    due: dueDate,
+    scheduled_days: alreadyCompletedToday ? 1 : 0,
+    learning_steps: 0,
+    state: nextState,
+    stability: nextStability,
+    difficulty: nextDifficulty,
+    last_review: now,
+  };
+
+  const cycleRequiredModes =
+    requiredModes && requiredModes.length > 0
+      ? Array.from(new Set(requiredModes))
+      : existingCycle?.requiredModes && existingCycle.requiredModes.length > 0
+      ? existingCycle.requiredModes
+      : [];
+
+  const nextDailyCycle: DailyCycleState = {
+    dayKey: todayKey,
+    modeResults: existingCycle?.modeResults ? { ...existingCycle.modeResults } : {},
+    requiredModes: cycleRequiredModes,
+    completedAt: existingCycle?.completedAt ?? null,
+    baseCard: toBaseCardSnapshot(nextCard),
+    markedWeakByUser: true,
+  };
+
+  const firstLearnedDay = current.firstLearnedDay || todayKey;
+  const alreadyMarkedWeakToday = Boolean(existingCycle?.markedWeakByUser);
+
+  return {
+    previousStatus: current.status,
+    newStatus: 'ضعيفة',
+    nextIntervalLabel: alreadyCompletedToday
+      ? 'غدًا (يوم) — تبقى ضعيفة للتذكير'
+      : 'قيد إكمال الاختبارات (موسومة كضعيفة)',
+    updatedState: {
+      ...current,
+      status: 'ضعيفة',
+      nextReviewAt: dueDate,
+      fsrsData: serializeCard(nextCard, nextDailyCycle),
+      reviewCount: alreadyMarkedWeakToday ? current.reviewCount : current.reviewCount + 1,
+      lapseCount: alreadyMarkedWeakToday ? current.lapseCount : current.lapseCount + 1,
+      firstLearnedDay,
+      lastSuccessDay: null,
+      successDaysCount: 0,
+      passedQuizModes: [],
     },
   };
 }

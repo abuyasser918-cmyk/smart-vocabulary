@@ -223,6 +223,7 @@ export interface DailyCycleState {
   requiredModes?: string[];
   completedAt?: string | null;
   baseCard?: DailyCycleBaseCard;
+  markedWeakByUser?: boolean;
 }
 
 export interface FsrsCardData {

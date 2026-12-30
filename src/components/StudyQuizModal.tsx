@@ -86,6 +86,7 @@ import {
   notifyTadhakkurStatePatched,
 } from '../services/tadhakkurService';
 import {
+  markMeaningAsWeak,
   recordMeaningReviewOutcome,
   type DailySessionPlanMeta,
 } from '../services/vocabRepository';
@@ -290,7 +291,9 @@ export function StudyQuizModal({
   const [skippingModeId, setSkippingModeId] = useState<QuizModeId | null>(null);
   const [skippingCurrentQuestion, setSkippingCurrentQuestion] = useState(false);
   const [skippingAllForWord, setSkippingAllForWord] = useState(false);
+  const [markingWeak, setMarkingWeak] = useState(false);
   const [skipBanner, setSkipBanner] = useState<string | null>(null);
+  const [weakNotice, setWeakNotice] = useState<string | null>(null);
   const [speechWarn, setSpeechWarn] = useState<string | null>(null);
 
   // Matching states
@@ -755,6 +758,7 @@ export function StudyQuizModal({
         const orderedTargets = preserveOrder ? targetUnits : shuffleArray(targetUnits);
 
         setSkipBanner(null);
+        setWeakNotice(null);
         setLoadError(null);
         setSelectedMode('integrated');
         setIntegratedPoolUnits(allUnitsList);
@@ -914,6 +918,8 @@ export function StudyQuizModal({
       setIntegratedCompletedWordsCount(0);
       setPendingRetries([]);
       setWaitingRetry(false);
+      setWeakNotice(null);
+      setMarkingWeak(false);
       clearVerbQuizCache();
       stopSpeech();
       return;
@@ -1030,6 +1036,7 @@ export function StudyQuizModal({
     flushTadhakkurPoolSync();
     setPendingRetries([]);
     setWaitingRetry(false);
+    setWeakNotice(null);
     clearVerbQuizCache();
     setPhase('setup');
     await refreshScopeItems(scope);
@@ -1390,9 +1397,75 @@ export function StudyQuizModal({
     }
   };
 
+  const handleMarkCurrentWordAsWeak = async (overrideUnit?: MeaningUnit) => {
+    if (savingReview || skippingCurrentQuestion || skippingAllForWord || markingWeak) return;
+    if (selectedMode !== 'integrated') return;
+    const targetUnit = overrideUnit ?? integratedUnits[integratedWordIdx];
+    if (!targetUnit) return;
+
+    const currentLs =
+      latestStateByMeaningRef.current.get(targetUnit.meaning.id) ?? targetUnit.learningState;
+    if (getActiveDailyCycle(currentLs, getLocalDayKey())?.markedWeakByUser) {
+      return;
+    }
+
+    setMarkingWeak(true);
+    setLoadError(null);
+    setWeakNotice(null);
+    try {
+      const activePoolUnits = integratedPoolUnits.length > 0 ? integratedPoolUnits : units;
+      const poolCount = new Set(activePoolUnits.map((u) => u.word.id)).size;
+      const reqModes = getRequiredMasteryModesForMeaning({
+        word: targetUnit.word,
+        meaning: targetUnit.meaning,
+        hasConjugations: targetUnit.conjugations.length > 0,
+        poolWordCount: poolCount,
+      });
+
+      const outcome = await markMeaningAsWeak({
+        userId,
+        wordId: targetUnit.word.id,
+        meaningId: targetUnit.meaning.id,
+        requiredModesOverride: reqModes,
+        deferTadhakkurRefresh: true,
+        targetScope,
+        preloadedWord: sessionWordByIdRef.current.get(targetUnit.word.id),
+        preloadedWordMeanings: sessionMeaningsByWordRef.current.get(targetUnit.word.id),
+      });
+      sessionFolderIdsByWordRef.current.set(targetUnit.word.id, outcome.folderIds);
+      sessionMeaningsByWordRef.current.set(targetUnit.word.id, outcome.updatedWordMeanings);
+      syncUpdatedLearningState(targetUnit.meaning.id, outcome.updatedState);
+      setHasSavedAnyOutcome(true);
+      flushTadhakkurPoolSync();
+
+      setIntegratedWordEvalSummary((prev) =>
+        prev && prev.unit.meaning.id === targetUnit.meaning.id
+          ? {
+              ...prev,
+              newStatus: 'ضعيفة',
+              nextIntervalLabel: outcome.nextIntervalLabel,
+            }
+          : prev
+      );
+
+      const wordLabel = `${targetUnit.word.article ? `${targetUnit.word.article} ` : ''}${targetUnit.word.germanWord}`;
+      const isOnSummary = Boolean(overrideUnit);
+      setWeakNotice(
+        isOnSummary
+          ? `تم وسم «${wordLabel}» كضعيفة — ستبقى ضعيفة ويذكّرك بها التطبيق لإعادة اختبارها غدًا حتى تثبت وتتحول حالتها.`
+          : `تم وسم «${wordLabel}» كضعيفة — أكمل اختباراتها الآن؛ ستبقى ضعيفة حتى لو أجبتها جيدًا اليوم، وسيذكّرك بها التطبيق غدًا لإعادة اختبارها.`
+      );
+    } catch (err) {
+      setLoadError(formatFirestoreErrorForUser(err, 'تعذر وسم الكلمة كضعيفة حاليًا.'));
+    } finally {
+      setMarkingWeak(false);
+    }
+  };
+
   const handleAdvanceToNextIntegratedWord = async () => {
     stopSpeech();
     setIntegratedWordEvalSummary(null);
+    setWeakNotice(null);
     const nextIdx = integratedWordIdx + 1;
     if (nextIdx < integratedUnits.length) {
       const nextUnit = integratedUnits[nextIdx];
@@ -3587,6 +3660,23 @@ export function StudyQuizModal({
             </div>
           ) : null}
 
+          {weakNotice ? (
+            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
+                <span className="font-medium leading-relaxed">{weakNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWeakNotice(null)}
+                aria-label="إخفاء التنبيه"
+                className="p-1 text-rose-500 hover:text-rose-800 dark:hover:text-rose-200 rounded shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : null}
+
           {/* SETUP PHASE */}
           {phase === 'setup' ? (
             <div className="space-y-5">
@@ -4351,18 +4441,37 @@ export function StudyQuizModal({
                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
                           الاختبارات المتخطاة تُحتسب بوزن 0.75، وتُقيَّد النتيجة النهائية إذا تضمنت الدورة إعادة سابقة.
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleAdvanceToNextIntegratedWord()}
-                          className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 rounded-lg transition-colors"
-                        >
-                          <span>
-                            {integratedWordIdx + 1 < integratedUnits.length
-                              ? `الكلمة التالية (${integratedWordIdx + 2} من ${integratedUnits.length})`
-                              : 'عرض ملخص الجلسة'}
-                          </span>
-                          <ArrowLeft className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {integratedWordEvalSummary.newStatus !== 'ضعيفة' ? (
+                            <button
+                              type="button"
+                              disabled={savingReview || skippingCurrentQuestion || skippingAllForWord || markingWeak}
+                              onClick={() => void handleMarkCurrentWordAsWeak(integratedWordEvalSummary.unit)}
+                              title="وسم الكلمة كضعيفة وتذكيرك بها لإعادة اختبارها حتى تتغير حالتها"
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 hover:border-rose-500 disabled:opacity-50 rounded-lg transition-colors"
+                            >
+                              {markingWeak ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <AlertCircle className="w-3.5 h-3.5" />
+                              )}
+                              <span>كلمة ضعيفة</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            disabled={markingWeak}
+                            onClick={() => void handleAdvanceToNextIntegratedWord()}
+                            className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-sky-700 hover:bg-sky-800 disabled:opacity-50 rounded-lg transition-colors"
+                          >
+                            <span>
+                              {integratedWordIdx + 1 < integratedUnits.length
+                                ? `الكلمة التالية (${integratedWordIdx + 2} من ${integratedUnits.length})`
+                                : 'عرض ملخص الجلسة'}
+                            </span>
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : integratedGrammarLoading ? (
@@ -4394,7 +4503,7 @@ export function StudyQuizModal({
                         </button>
                         <button
                           type="button"
-                          disabled={skippingCurrentQuestion || skippingAllForWord || savingReview}
+                          disabled={skippingCurrentQuestion || skippingAllForWord || savingReview || markingWeak}
                           onClick={() => void handleSkipIntegratedSubMode('grammar_cases')}
                           className="inline-flex items-center gap-1 px-4 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg disabled:opacity-50"
                         >
@@ -4403,7 +4512,7 @@ export function StudyQuizModal({
                         </button>
                         <button
                           type="button"
-                          disabled={skippingCurrentQuestion || skippingAllForWord || savingReview}
+                          disabled={skippingCurrentQuestion || skippingAllForWord || savingReview || markingWeak}
                           onClick={() => void handleSkipAllForCurrentWord('grammar_cases')}
                           title="تخطي جميع اختبارات هذه الكلمة لليوم واعتبارها محفوظة"
                           className="inline-flex items-center gap-1 px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg disabled:opacity-50"
@@ -4414,6 +4523,34 @@ export function StudyQuizModal({
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           )}
                           <span>تخطي الكل</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            skippingCurrentQuestion ||
+                            skippingAllForWord ||
+                            savingReview ||
+                            markingWeak ||
+                            Boolean(getActiveDailyCycle(activeLs, todayKey)?.markedWeakByUser)
+                          }
+                          onClick={() => void handleMarkCurrentWordAsWeak()}
+                          title="وسم الكلمة كضعيفة مع البقاء عليها لإكمال اختباراتها؛ ستبقى ضعيفة ويذكّرك بها التطبيق غدًا"
+                          className={`inline-flex items-center gap-1 px-4 py-2 text-xs font-semibold rounded-lg disabled:opacity-75 ${
+                            getActiveDailyCycle(activeLs, todayKey)?.markedWeakByUser
+                              ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700'
+                              : 'text-white bg-rose-600 hover:bg-rose-700'
+                          }`}
+                        >
+                          {markingWeak ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {getActiveDailyCycle(activeLs, todayKey)?.markedWeakByUser
+                              ? 'موسومة كضعيفة ✓'
+                              : 'كلمة ضعيفة'}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -5096,7 +5233,7 @@ export function StudyQuizModal({
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={savingReview || skippingCurrentQuestion || skippingAllForWord}
+                    disabled={savingReview || skippingCurrentQuestion || skippingAllForWord || markingWeak}
                     onClick={() => void handleSkipCurrentQuestionAsSaved()}
                     title="تخطي هذا السؤال وحساب الكلمة محفوظة في هذا النمط اليوم"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 hover:border-emerald-500 disabled:opacity-50 rounded-lg"
@@ -5111,7 +5248,7 @@ export function StudyQuizModal({
                   {selectedMode === 'integrated' || currentQuestion.kind !== 'matching' ? (
                     <button
                       type="button"
-                      disabled={savingReview || skippingCurrentQuestion || skippingAllForWord}
+                      disabled={savingReview || skippingCurrentQuestion || skippingAllForWord || markingWeak}
                       onClick={() => void handleSkipAllForCurrentWord()}
                       title="تخطي جميع اختبارات هذه الكلمة لليوم واعتبارها محفوظة"
                       className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 rounded-lg"
@@ -5124,6 +5261,42 @@ export function StudyQuizModal({
                       <span>تخطي الكل</span>
                     </button>
                   ) : null}
+                  {selectedMode === 'integrated' ? (() => {
+                    const activeUnitForBtn = integratedUnits[integratedWordIdx];
+                    const activeLsForBtn = activeUnitForBtn
+                      ? latestStateByMeaningRef.current.get(activeUnitForBtn.meaning.id) ??
+                        activeUnitForBtn.learningState
+                      : null;
+                    const alreadyMarkedWeak = Boolean(
+                      getActiveDailyCycle(activeLsForBtn, getLocalDayKey())?.markedWeakByUser
+                    );
+                    return (
+                      <button
+                        type="button"
+                        disabled={
+                          savingReview ||
+                          skippingCurrentQuestion ||
+                          skippingAllForWord ||
+                          markingWeak ||
+                          alreadyMarkedWeak
+                        }
+                        onClick={() => void handleMarkCurrentWordAsWeak()}
+                        title="وسم الكلمة كضعيفة مع البقاء عليها لإكمال اختباراتها؛ ستبقى ضعيفة ويذكّرك بها التطبيق غدًا"
+                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg disabled:opacity-75 ${
+                          alreadyMarkedWeak
+                            ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border border-rose-300 dark:border-rose-700'
+                            : 'text-white bg-rose-600 hover:bg-rose-700'
+                        }`}
+                      >
+                        {markingWeak ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <AlertCircle className="w-3.5 h-3.5" />
+                        )}
+                        <span>{alreadyMarkedWeak ? 'موسومة كضعيفة ✓' : 'كلمة ضعيفة'}</span>
+                      </button>
+                    );
+                  })() : null}
                 </div>
               ) : null}
             </>

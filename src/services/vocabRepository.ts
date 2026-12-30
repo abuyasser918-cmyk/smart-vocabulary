@@ -37,6 +37,7 @@ import type {
 } from '../types/vocab';
 import { conjugateVerbsApi, type VerbConjugationApiItem } from './apiClient';
 import {
+  buildWeakMarkedLearningState,
   createInitialLearningState,
   deriveWordOverallStatus,
   formatDueStatusArabic,
@@ -2280,6 +2281,154 @@ export async function recordMeaningReviewOutcome(params: {
     previousWordStatus,
     newWordStatus,
     nextIntervalLabel: scheduled.nextIntervalLabel,
+    folderIds,
+    updatedWordMeanings,
+  };
+}
+
+export async function markMeaningAsWeak(params: {
+  userId: string;
+  wordId: string;
+  meaningId: string;
+  requiredModesOverride?: string[];
+  deferTadhakkurRefresh?: boolean;
+  targetScope?: { targetType: TargetType; targetId: string };
+  preloadedWord?: Word;
+  preloadedWordMeanings?: Meaning[];
+}): Promise<{
+  updatedState: LearningState;
+  previousWordStatus: LearningStatusLabel;
+  newWordStatus: LearningStatusLabel;
+  nextIntervalLabel: string;
+  folderIds: string[];
+  updatedWordMeanings: Meaning[];
+}> {
+  const [wordRes, meaningsRes, lsRes] = await Promise.all([
+    params.preloadedWord
+      ? Promise.resolve({ data: null, error: null })
+      : supabase
+          .from('words')
+          .select('*')
+          .eq('id', params.wordId)
+          .eq('user_id', params.userId)
+          .maybeSingle(),
+    params.preloadedWordMeanings
+      ? Promise.resolve({ data: null, error: null })
+      : supabase
+          .from('meanings')
+          .select('*')
+          .eq('word_id', params.wordId)
+          .eq('user_id', params.userId),
+    supabase
+      .from('learning_states')
+      .select('*')
+      .eq('meaning_id', params.meaningId)
+      .eq('user_id', params.userId)
+      .maybeSingle(),
+  ]);
+
+  throwIfDbError(wordRes.error, 'تعذر قراءة بيانات الكلمة');
+  throwIfDbError(meaningsRes.error, 'تعذر قراءة معاني الكلمة');
+  throwIfDbError(lsRes.error, 'تعذر قراءة حالة التعلم');
+
+  const wordObj: Word | null =
+    params.preloadedWord ??
+    (wordRes.data ? fromDbWord(wordRes.data as Record<string, unknown>) : null);
+  const wordMeanings: Meaning[] =
+    params.preloadedWordMeanings ??
+    ((meaningsRes.data ?? []) as Array<Record<string, unknown>>).map((row) => fromDbMeaning(row));
+  const meaningObj = wordMeanings.find((m) => m.id === params.meaningId) ?? null;
+
+  const currentState: LearningState = lsRes.data
+    ? fromDbLearningState(lsRes.data as Record<string, unknown>)
+    : createInitialLearningState({
+        userId: params.userId,
+        wordId: params.wordId,
+        meaningId: params.meaningId,
+      });
+
+  const requiredModes =
+    params.requiredModesOverride && params.requiredModesOverride.length > 0
+      ? params.requiredModesOverride
+      : wordObj && meaningObj
+      ? getRequiredMasteryModesForMeaning({
+          word: wordObj,
+          meaning: meaningObj,
+          hasConjugations: (meaningObj.verbConjugationIds?.length ?? 0) > 0,
+        })
+      : undefined;
+
+  const now = new Date();
+  const todayKey = getLocalDayKey(now);
+  const wasUnlearned = currentState.reviewCount === 0;
+  const marked = buildWeakMarkedLearningState(currentState, now, requiredModes);
+  const updatedState = marked.updatedState;
+  const nextReviewDate =
+    updatedState.nextReviewAt instanceof Date
+      ? updatedState.nextReviewAt
+      : toDateSafe(updatedState.nextReviewAt) ?? now;
+  const logId = generateId('rev');
+
+  const { data: rpcRes, error: rpcErr } = await supabase.rpc('rpc_record_meaning_review', {
+    p_word_id: params.wordId,
+    p_meaning_id: params.meaningId,
+    p_rating: 1,
+    p_previous_status: marked.previousStatus,
+    p_new_status: marked.newStatus,
+    p_next_review_at: nextReviewDate.toISOString(),
+    p_fsrs_data: updatedState.fsrsData,
+    p_review_count: Math.max(0, Math.floor(updatedState.reviewCount)),
+    p_lapse_count: Math.max(0, Math.floor(updatedState.lapseCount)),
+    p_first_learned_day: updatedState.firstLearnedDay ?? null,
+    p_last_success_day: null,
+    p_success_days_count: 0,
+    p_passed_quiz_modes: [],
+    p_was_unlearned: wasUnlearned,
+    p_today_key: todayKey,
+    p_end_of_today: getEndOfTodayDate(now).toISOString(),
+    p_log_id: logId,
+  });
+  throwIfDbError(rpcErr, 'تعذر وسم الكلمة كضعيفة');
+
+  const out = (rpcRes ?? {}) as {
+    previousWordStatus?: LearningStatusLabel;
+    newWordStatus?: LearningStatusLabel;
+    folderIds?: string[];
+  };
+
+  const previousWordStatus = out.previousWordStatus ?? marked.previousStatus;
+  const newWordStatus = out.newWordStatus ?? marked.newStatus;
+  const folderIds = Array.isArray(out.folderIds) ? out.folderIds : [];
+  const updatedWordMeanings = wordMeanings.map((m) =>
+    m.id === params.meaningId ? { ...m, learningStatus: marked.newStatus } : m
+  );
+
+  if (params.targetScope && wasUnlearned) {
+    recordTargetDailyQuotaUsage({
+      userId: params.userId,
+      todayKey,
+      targetType: params.targetScope.targetType,
+      targetId: params.targetScope.targetId,
+      meaningId: params.meaningId,
+      addNew: true,
+      addReviewed: false,
+    });
+  }
+
+  invalidateLearningStatesCache(params.userId);
+  if (previousWordStatus !== newWordStatus && folderIds.length > 0) {
+    invalidateFolderCache(params.userId);
+  }
+
+  if (!params.deferTadhakkurRefresh && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('tadhakkur:pool-dirty'));
+  }
+
+  return {
+    updatedState,
+    previousWordStatus,
+    newWordStatus,
+    nextIntervalLabel: marked.nextIntervalLabel,
     folderIds,
     updatedWordMeanings,
   };
